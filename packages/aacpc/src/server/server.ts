@@ -1,0 +1,750 @@
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+
+import fastifyStatic from "@fastify/static";
+import fastifyWebsocket from "@fastify/websocket";
+import Fastify, { type FastifyInstance } from "fastify";
+import { WebSocket } from "ws";
+import { z } from "zod";
+
+import {
+  AgentManager,
+  type AgentInfo as CoreAgentInfo,
+  type PermissionRequest as CorePermissionRequest,
+  type SessionEvent as CoreSessionEvent,
+  type SessionState as CoreSessionState,
+} from "@aacpc/core";
+
+import type {
+  AgentView,
+  AppConfig,
+  BootstrapResponse,
+  CreateSessionRequest,
+  PromptRequest,
+  ServerEvent,
+  SessionMeta,
+} from "../shared/protocol.js";
+import { AACPC_VERSION } from "../shared/version.js";
+import { AppConfigStore } from "./config-store.js";
+import { Logger } from "./logger.js";
+import { resolveDataDir } from "./paths.js";
+
+const agentInput = z.object({
+  name: z.string().min(1).max(120),
+  description: z.string().max(500).optional().default(""),
+  command: z.string().min(1).max(500),
+  args: z.array(z.string().max(500)).optional().default([]),
+  env: z.record(z.string(), z.string()).optional().default({}),
+  installHint: z.string().max(500).optional(),
+  type: z.enum(["registry", "custom"]).optional(),
+  presetId: z.string().optional(),
+});
+
+export interface ServerOptions {
+  port: number;
+  host: string;
+  dataDir?: string;
+  token?: string;
+  verbose?: boolean;
+  noOpen?: boolean;
+}
+
+export interface RunningServer {
+  app: FastifyInstance;
+  url: string;
+  token: string;
+  dataDir: string;
+  close: () => Promise<void>;
+}
+
+function webRoot(): string {
+  const bundled = resolve(dirname(fileURLToPath(import.meta.url)), "../web");
+  if (existsSync(join(bundled, "index.html"))) return bundled;
+  const cwd = resolve(process.cwd(), "dist/web");
+  if (existsSync(join(cwd, "index.html"))) return cwd;
+  return bundled;
+}
+
+export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  const dataDir = resolveDataDir(options.dataDir);
+  const logger = new Logger(join(dataDir, "logs", "aacpc.log"), options.verbose);
+  const configStore = new AppConfigStore(dataDir);
+  const token = options.token ?? randomBytes(24).toString("hex");
+  const clients = new Set<WebSocket>();
+  let notifySeq = Date.now() * 1000;
+
+  const broadcast = (event: ServerEvent): void => {
+    const payload = JSON.stringify(event);
+    for (const client of clients) {
+      if (client.readyState === WebSocket.OPEN) client.send(payload);
+    }
+  };
+
+  const nextSeq = (): number => ++notifySeq;
+
+  const emit = (method: string, data: unknown): void => {
+    if (method === "session.update") {
+      const payload = data as { sessionId: string; event: CoreSessionEvent };
+      const mapped = toServerEvent(payload.event, payload.sessionId);
+      if (mapped) broadcast(mapped);
+      return;
+    }
+    if (method === "session.status") {
+      const payload = data as { session: CoreSessionState };
+      broadcast({
+        type: "session.meta",
+        sessionId: payload.session.id,
+        seq: nextSeq(),
+        at: new Date().toISOString(),
+        meta: toSessionMeta(payload.session),
+      });
+      return;
+    }
+    if (method === "permission.request") {
+      const request = data as CorePermissionRequest;
+      broadcast({
+        type: "permission.request",
+        sessionId: request.sessionId,
+        seq: nextSeq(),
+        at: new Date().toISOString(),
+        request: {
+          id: request.requestId,
+          sessionId: request.sessionId,
+          toolCall: request.toolCall as never,
+          options: request.options,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      return;
+    }
+    if (method === "elicitation.request") {
+      const request = data as {
+        requestId: string;
+        sessionId: string;
+        message: string;
+        mode: unknown;
+        requestedSchema?: unknown;
+        url?: string;
+      };
+      broadcast({
+        type: "elicitation.request",
+        sessionId: request.sessionId,
+        seq: nextSeq(),
+        at: new Date().toISOString(),
+        request: {
+          id: request.requestId,
+          sessionId: request.sessionId,
+          message: request.message,
+          mode: request.mode,
+          requestedSchema: request.requestedSchema,
+          url: request.url,
+        },
+      });
+    }
+  };
+
+  const manager = new AgentManager({
+    dataDir,
+    defaultCwd: configStore.read().defaultCwd,
+    clientName: "AACPC",
+    seedDefaults: ["opencode"],
+    emit,
+    log: (level, message) => {
+      if (level === "error") logger.error(message);
+      else if (level === "warn") logger.warn(message);
+      else if (level === "info") logger.info(message);
+      else logger.debug(message);
+    },
+  });
+
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 20 * 1024 * 1024,
+    trustProxy: false,
+  });
+
+  await app.register(fastifyWebsocket);
+  await app.register(fastifyStatic, {
+    root: webRoot(),
+    prefix: "/",
+    cacheControl: false,
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    const url = request.url.split("?")[0] ?? "";
+    if (!url.startsWith("/api/")) return;
+    if (url === "/api/health") return;
+    if (request.headers["x-aacpc-token"] !== token) {
+      await reply.code(401).send({ code: "unauthorized", message: "token 无效" });
+    }
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    if (request.url.startsWith("/api/") || request.url.startsWith("/ws")) {
+      return reply.code(404).send({ code: "not_found", message: "接口不存在" });
+    }
+    const index = join(webRoot(), "index.html");
+    if (request.method === "GET" && existsSync(index)) {
+      return reply.type("text/html; charset=utf-8").send(readFileSync(index));
+    }
+    return reply
+      .code(404)
+      .type("text/plain; charset=utf-8")
+      .send("AACPC web 尚未构建：请运行 rush build --to aacpc");
+  });
+
+  app.get("/api/health", async () => ({ ok: true, version: AACPC_VERSION, dataDir }));
+
+  app.get("/api/bootstrap", async (): Promise<BootstrapResponse> => ({
+    version: AACPC_VERSION,
+    config: configStore.read(),
+    agents: manager.listAgents().map(toAgentView),
+    sessions: manager.listSessions().map(toSessionMeta),
+    dataDir,
+  }));
+
+  app.get("/api/config", async () => configStore.read());
+  app.patch("/api/config", async (request, reply) => {
+    const patch = (request.body ?? {}) as Partial<AppConfig>;
+    return reply.send(configStore.save({ ...configStore.read(), ...patch }));
+  });
+
+  app.get("/api/agents", async () => manager.listAgents().map(toAgentView));
+  app.get("/api/agents/registry", async () => manager.registry());
+
+  app.post("/api/agents", async (request, reply) => {
+    const parsed = agentInput.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "agent 配置无效" });
+    }
+    const key = parsed.data.presetId || parsed.data.name;
+    const agent = manager.saveConfig(key, toAgentConfig(parsed.data));
+    return reply.send(toAgentView(agent));
+  });
+
+  app.patch("/api/agents/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = agentInput.partial().safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "agent 配置无效" });
+    }
+    const existing = manager.listAgents().find((item) => item.name === id);
+    if (!existing) return reply.code(404).send({ code: "not_found", message: "agent 不存在" });
+    const merged = {
+      name: parsed.data.name ?? existing.name,
+      description: parsed.data.description ?? existing.description ?? "",
+      command: parsed.data.command ?? existing.command,
+      args: parsed.data.args ?? existing.args,
+      env: parsed.data.env ?? existing.env ?? {},
+      installHint: parsed.data.installHint ?? existing.installHint,
+      type: parsed.data.type ?? existing.type,
+      presetId: parsed.data.presetId ?? existing.presetId,
+    };
+    const key =
+      existing.type === "registry" || existing.presetId ? existing.name : merged.name;
+    const agent = manager.saveConfig(
+      key,
+      toAgentConfig({ ...merged, name: merged.name }),
+    );
+    if (key !== id) manager.removeConfig(id);
+    return reply.send(toAgentView(agent));
+  });
+
+  app.delete("/api/agents/:id", async (request) => {
+    const { id } = request.params as { id: string };
+    return { ok: manager.removeConfig(id) };
+  });
+
+  app.get("/api/agents/:id/test", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      const result = await manager.start(id);
+      return reply.send({ ok: true, ...result });
+    } catch (error) {
+      return reply.send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  app.post("/api/agents/:id/kill", async (request) => {
+    const { id } = request.params as { id: string };
+    return manager.kill(id);
+  });
+
+  app.post("/api/agents/:id/authenticate", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = z.object({ methodId: z.string().min(1) }).safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "认证方式无效" });
+    }
+    return manager.authenticate(id, parsed.data.methodId);
+  });
+
+  app.get("/api/sessions", async () => manager.listSessions().map(toSessionMeta));
+
+  app.post("/api/sessions", async (request, reply) => {
+    const parsed = z
+      .object({
+        agentId: z.string().min(1),
+        cwd: z.string().optional(),
+        title: z.string().max(200).optional(),
+      })
+      .safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "会话参数无效" });
+    }
+    const input = parsed.data as CreateSessionRequest;
+    const session = await manager.newSession({
+      agentName: input.agentId,
+      cwd: input.cwd,
+      name: input.title,
+    });
+    return reply.send(toSessionMeta(session));
+  });
+
+  app.get("/api/sessions/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const session = manager.getSession(id);
+    if (!session) return reply.code(404).send({ code: "not_found", message: "会话不存在" });
+    return reply.send({
+      session: toSessionMeta(session),
+      pendingPermissions: manager.pendingPermissionRequests(id).map((item) => ({
+        id: item.requestId,
+        sessionId: item.sessionId,
+        toolCall: item.toolCall,
+        options: item.options,
+        createdAt: new Date().toISOString(),
+      })),
+    });
+  });
+
+  app.delete("/api/sessions/:id", async (request) => {
+    const { id } = request.params as { id: string };
+    return manager.deleteSession(id);
+  });
+
+  app.get("/api/sessions/:id/events", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const query = request.query as { since?: string };
+    const since = Number(query.since ?? 0);
+    if (!Number.isFinite(since)) {
+      return reply.code(400).send({ code: "invalid_input", message: "since 无效" });
+    }
+    const session = manager.getSession(id);
+    if (!session) return reply.send([]);
+    return reply.send(
+      session.events
+        .filter((event) => event.seq > since)
+        .map((event) => toServerEvent(event, id))
+        .filter((event): event is ServerEvent => Boolean(event)),
+    );
+  });
+
+  app.post("/api/sessions/:id/prompt", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = z
+      .object({
+        blocks: z.array(z.object({ type: z.literal("text"), text: z.string() })).min(1),
+      })
+      .safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "prompt 无效" });
+    }
+    const text = (parsed.data as PromptRequest).blocks.map((block) => block.text).join("\n");
+    const session = await manager.prompt({ sessionId: id, text });
+    return reply.send({ stopReason: session.stopReason, error: session.lastError });
+  });
+
+  app.post("/api/sessions/:id/cancel", async (request) => {
+    const { id } = request.params as { id: string };
+    await manager.cancel(id);
+    return { ok: true };
+  });
+
+  app.post("/api/sessions/:id/permissions/:requestId", async (request, reply) => {
+    const { id, requestId } = request.params as { id: string; requestId: string };
+    const parsed = z.object({ optionId: z.string().nullable() }).safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "选项无效" });
+    }
+    const result = manager.permissionReply({ requestId, optionId: parsed.data.optionId });
+    broadcast({
+      type: "permission.resolved",
+      sessionId: id,
+      seq: nextSeq(),
+      at: new Date().toISOString(),
+      requestId,
+      optionId: parsed.data.optionId,
+    });
+    return result;
+  });
+
+  app.post("/api/elicitations/:requestId", async (request, reply) => {
+    const { requestId } = request.params as { requestId: string };
+    const parsed = z
+      .object({
+        action: z.enum(["accept", "decline", "cancel"]).default("accept"),
+        content: z.record(z.string(), z.unknown()).optional(),
+        sessionId: z.string().optional(),
+      })
+      .safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "elicitation 参数无效" });
+    }
+    const result = manager.elicitationReply({
+      requestId,
+      action: parsed.data.action,
+      content: parsed.data.content,
+    });
+    broadcast({
+      type: "elicitation.resolved",
+      sessionId: parsed.data.sessionId ?? "",
+      seq: nextSeq(),
+      at: new Date().toISOString(),
+      requestId,
+      action: parsed.data.action,
+    });
+    return result;
+  });
+
+  app.post("/api/sessions/:id/auth", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const session = manager.getSession(id);
+    if (!session) return reply.code(404).send({ code: "not_found", message: "会话不存在" });
+    const parsed = z.object({ methodId: z.string().min(1) }).safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "认证方式无效" });
+    }
+    await manager.authenticate(session.agentName, parsed.data.methodId);
+    return reply.send(toSessionMeta(manager.getSession(id) ?? session));
+  });
+
+  app.post("/api/sessions/:id/mode", async (request) => {
+    const { id } = request.params as { id: string };
+    const body = request.body as { modeId: string };
+    return toSessionMeta(await manager.setMode(id, body.modeId));
+  });
+
+  app.post("/api/sessions/:id/config", async (request) => {
+    const { id } = request.params as { id: string };
+    const body = request.body as { configId: string; value: string | boolean };
+    return toSessionMeta(await manager.setConfigOption(id, body.configId, body.value));
+  });
+
+  app.post("/api/sessions/:id/close", async (request) => {
+    const { id } = request.params as { id: string };
+    return toSessionMeta(await manager.close(id));
+  });
+
+  app.post("/api/sessions/:id/reopen", async (request) => {
+    const { id } = request.params as { id: string };
+    return toSessionMeta(await manager.reopen(id));
+  });
+
+  app.post("/api/sessions/:id/archive", async (request) => {
+    const { id } = request.params as { id: string };
+    return toSessionMeta(await manager.archive(id));
+  });
+
+  app.post("/api/sessions/:id/unarchive", async (request) => {
+    const { id } = request.params as { id: string };
+    return toSessionMeta(await manager.unarchive(id));
+  });
+
+  app.post("/api/sessions/:id/pin", async (request) => {
+    const { id } = request.params as { id: string };
+    const body = request.body as { pinned: boolean };
+    return toSessionMeta(await manager.setPinned(id, Boolean(body.pinned)));
+  });
+
+  app.post("/api/sessions/:id/rename", async (request) => {
+    const { id } = request.params as { id: string };
+    const body = request.body as { name: string };
+    return toSessionMeta(await manager.renameSession(id, body.name));
+  });
+
+  app.get("/api/workspaces", async () => manager.listWorkspaces());
+  app.post("/api/workspaces", async (request) => {
+    const body = request.body as { path: string; name?: string };
+    return manager.createWorkspace(body.path, body.name);
+  });
+  app.patch("/api/workspaces", async (request) => {
+    const body = request.body as { path: string; name: string };
+    return manager.renameWorkspace(body.path, body.name);
+  });
+  app.delete("/api/workspaces", async (request) => {
+    const body = request.body as { path: string };
+    return manager.removeWorkspace(body.path);
+  });
+
+  app.get("/api/stats", async () => manager.stats());
+
+  app.get("/api/fs/dirs", async (request, reply) => {
+    const query = request.query as { path?: string };
+    const target = resolve(query.path === "~" ? homedir() : (query.path ?? homedir()));
+    try {
+      if (!statSync(target).isDirectory()) {
+        return reply.code(400).send({ code: "not_directory", message: "不是目录" });
+      }
+      const entries = readdirSync(target, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+        .map((entry) => ({ name: entry.name, path: join(target, entry.name) }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, 500);
+      return reply.send({ path: target, parent: dirname(target), entries });
+    } catch (error) {
+      return reply.code(400).send({
+        code: "not_found",
+        message: error instanceof Error ? error.message : "目录不可读",
+      });
+    }
+  });
+
+  app.get("/ws", { websocket: true }, (socket, request) => {
+    const url = new URL(request.url, "http://" + (request.headers.host ?? "127.0.0.1"));
+    if (
+      url.searchParams.get("token") !== token ||
+      !originAllowed(request.headers.origin, request.headers.host)
+    ) {
+      socket.close(1008, "unauthorized");
+      return;
+    }
+    clients.add(socket);
+    socket.send(
+      JSON.stringify({ type: "hello", version: AACPC_VERSION, at: new Date().toISOString() }),
+    );
+    socket.on("close", () => clients.delete(socket));
+    socket.on("error", () => clients.delete(socket));
+  });
+
+  const port = await listenWithFallback(app, options.port, options.host);
+  const url =
+    "http://" +
+    (options.host === "0.0.0.0" ? "127.0.0.1" : options.host) +
+    ":" +
+    port +
+    "/?token=" +
+    token;
+  logger.info("AACPC listening on " + url);
+  logger.info("data dir: " + dataDir);
+
+  return {
+    app,
+    url,
+    token,
+    dataDir,
+    close: async () => {
+      manager.disposeAll();
+      for (const client of clients) client.close();
+      clients.clear();
+      await app.close();
+    },
+  };
+}
+
+async function listenWithFallback(app: FastifyInstance, port: number, host: string): Promise<number> {
+  let lastError: unknown = null;
+  for (let offset = 0; offset < 10; offset += 1) {
+    const candidate = port === 0 ? 0 : port + offset;
+    try {
+      await app.listen({ port: candidate, host });
+      const address = app.server.address();
+      return typeof address === "object" && address ? address.port : candidate;
+    } catch (error) {
+      lastError = error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EADDRINUSE") throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("无法监听端口");
+}
+
+function toAgentView(agent: CoreAgentInfo): AgentView {
+  return {
+    id: agent.name,
+    name: agent.displayName ?? agent.name,
+    description: agent.description ?? "",
+    command: agent.command,
+    args: agent.args,
+    env: agent.env ?? {},
+    installHint: agent.installHint,
+    presetId: agent.presetId,
+    detected: agent.available,
+    resolvedPath: agent.resolvedPath,
+    type: agent.type,
+    version: agent.version,
+    defaultMode: agent.defaultMode,
+    defaultModel: agent.defaultModel,
+  };
+}
+
+function toAgentConfig(input: {
+  name: string;
+  description?: string;
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  installHint?: string;
+  type?: "registry" | "custom";
+  presetId?: string;
+  defaultMode?: string;
+  defaultModel?: string;
+}) {
+  const type = input.type ?? (input.presetId ? "registry" : "custom");
+  if (type === "registry") {
+    return {
+      type: "registry" as const,
+      command: input.presetId || input.command,
+      args: [] as string[],
+      env: input.env ?? {},
+      description: input.description,
+      installHint: input.installHint,
+      defaultMode: input.defaultMode,
+      defaultModel: input.defaultModel,
+      displayName: input.name,
+    };
+  }
+  return {
+    type: "custom" as const,
+    command: input.command,
+    args: input.args ?? [],
+    env: input.env ?? {},
+    description: input.description,
+    installHint: input.installHint,
+    defaultMode: input.defaultMode,
+    defaultModel: input.defaultModel,
+    displayName: input.name,
+  };
+}
+
+function toSessionMeta(session: CoreSessionState): SessionMeta {
+  return {
+    id: session.id,
+    title: session.name,
+    agentId: session.agentName,
+    cwd: session.cwd,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    status:
+      session.status === "RUNNING"
+        ? "prompting"
+        : session.status === "OPEN"
+          ? "idle"
+          : session.status === "ERROR"
+            ? "error"
+            : "closed",
+    acpSessionId: session.id,
+    modes: session.modes
+      ? {
+          currentModeId: session.modes.currentModeId,
+          availableModes: session.modes.availableModes.map((mode) => ({
+            id: mode.id,
+            name: mode.name,
+            description: mode.description ?? undefined,
+          })),
+        }
+      : undefined,
+    configOptions: session.configOptions,
+    mode: session.mode,
+    model: session.model,
+    archivedAt: session.archivedAt,
+    pinned: session.pinned,
+    error: session.lastError,
+  };
+}
+
+function toServerEvent(event: CoreSessionEvent, sessionId: string): ServerEvent | null {
+  const base = { sessionId, seq: event.seq, at: event.at };
+  switch (event.kind) {
+    case "user":
+      return {
+        type: "user.prompt",
+        ...base,
+        promptId: event.id,
+        blocks: [{ type: "text", text: event.text ?? "" }],
+      };
+    case "agent_message":
+      return {
+        type: "session.update",
+        ...base,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          messageId: event.messageId ?? event.id,
+          content: { type: "text", text: event.text ?? "" },
+        },
+      };
+    case "agent_thought":
+      return {
+        type: "session.update",
+        ...base,
+        update: {
+          sessionUpdate: "agent_thought_chunk",
+          messageId: event.messageId ?? event.id,
+          content: { type: "text", text: event.text ?? "" },
+        },
+      };
+    case "tool_call":
+    case "tool_call_update":
+    case "plan_update":
+    case "plan_removed":
+    case "notice":
+    case "usage":
+    case "available_commands": {
+      const raw = (event.data ?? {}) as Record<string, unknown>;
+      return {
+        type: "session.update",
+        ...base,
+        update: { ...raw, sessionUpdate: String(raw.sessionUpdate ?? event.kind) } as never,
+      };
+    }
+    case "plan":
+      return {
+        type: "session.update",
+        ...base,
+        update: { sessionUpdate: "plan", entries: event.data } as never,
+      };
+    case "current_mode":
+      return {
+        type: "session.update",
+        ...base,
+        update: { sessionUpdate: "current_mode_update", currentModeId: event.text ?? "" } as never,
+      };
+    case "config_option": {
+      const raw = (event.data ?? {}) as Record<string, unknown>;
+      return {
+        type: "session.update",
+        ...base,
+        update: {
+          sessionUpdate: "config_option_update",
+          configOptions: raw.configOptions,
+        } as never,
+      };
+    }
+    case "done":
+      return {
+        type: "session.turn",
+        ...base,
+        phase: "end",
+        stopReason: event.text,
+      };
+    case "error":
+      return {
+        type: "session.error",
+        ...base,
+        message: event.text ?? "未知错误",
+      };
+    default:
+      return null;
+  }
+}
+
+function originAllowed(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}

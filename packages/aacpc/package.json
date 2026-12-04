@@ -1,0 +1,85 @@
+{
+  "name": "aacpc",
+  "version": "0.1.0",
+  "private": false,
+  "description": "AACPC — Alternative Agent Client Protocol Client",
+  "type": "module",
+  "bin": {
+    "aacpc": "dist/server/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "AACPC_NO_OPEN=1 tsx watch src/server/cli.ts",
+    "dev:web": "vite",
+    "build": "npm run build:server && npm run build:web",
+    "build:server": "esbuild src/server/cli.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/server/cli.js --external:@agentclientprotocol/sdk --external:fastify --external:@fastify/static --external:@fastify/websocket --external:ws --external:zod --external:open --banner:js='#!/usr/bin/env node' --log-level=error",
+    "build:web": "vite build",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "lint": "oxlint src web",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\" \"web/**/*.{ts,tsx,css}\"",
+    "test": "vitest run",
+    "start": "node dist/server/cli.js"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.0",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "fastify": "^5.12.8",
+    "open": "^11.0.4",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@aacpc/components": "workspace:*",
+    "@fontsource-variable/noto-sans": "^5.3.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-router": "^1.170.46",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^9.2.1",
+    "esbuild": "^0.28.2",
+    "jotai": "^3.1.0",
+    "jsdom": "^31.0.1",
+    "lucide-react": "^1.87.0",
+    "msw": "^3.0.8",
+    "next-themes": "^0.4.6",
+    "oxlint": "^1.96.0",
+    "prettier": "^3.10.2",
+    "prettier-plugin-tailwindcss": "^0.8.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sonner": "^2.0.8",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "@aacpc/core": "workspace:*"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/agentxis/aacpc.git",
+    "directory": "packages/aacpc"
+  },
+  "homepage": "https://github.com/agentxis/aacpc#readme",
+  "bugs": {
+    "url": "https://github.com/agentxis/aacpc/issues"
+  },
+  "author": "AACPC contributors"
+}

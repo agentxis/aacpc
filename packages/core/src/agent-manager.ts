@@ -1,0 +1,605 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
+
+import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+  RequestPermissionRequest,
+  SessionNotification,
+} from "@agentclientprotocol/sdk";
+
+import { AcpConnection } from "./acp-connection.js";
+import { AgentConfigStore } from "./agents-store.js";
+import { SessionStore } from "./sessions-store.js";
+import { WorkspaceStore } from "./workspace-store.js";
+import {
+  checkAgentAvailable,
+  getAllRegistryAgents,
+  getRegistryAgent,
+  type RegistryAgentEntry,
+} from "./registry.js";
+import type {
+  AgentInfo,
+  AgentManagerOptions,
+  AgentServerConfig,
+  AgentStartResult,
+  AgentStats,
+  ElicitationRequest,
+  NewSessionInput,
+  PermissionRequest,
+  SessionEvent,
+  SessionEventInput,
+  SessionState,
+  WorkspaceSummary,
+} from "./types.js";
+
+const PERMISSION_TIMEOUT_MS = 5 * 60_000;
+const ELICITATION_TIMEOUT_MS = 5 * 60_000;
+
+function expandHome(input: string): string {
+  if (input === "~") return homedir();
+  if (input.startsWith("~/")) return homedir() + "/" + input.slice(2);
+  return input;
+}
+
+function splitCommand(raw: string, extra: string[] = []): { command: string; args: string[] } {
+  const [command = "", ...inline] = raw.trim().split(/\s+/).filter(Boolean);
+  return { command, args: [...inline, ...extra] };
+}
+
+export class AgentManager {
+  private readonly agentsStore: AgentConfigStore;
+  private readonly sessions: SessionStore;
+  private readonly workspaces: WorkspaceStore;
+  private readonly connections = new Map<string, AcpConnection>();
+  private readonly pendingPermissions = new Map<string, (optionId: string | null) => void>();
+  private readonly pendingPermissionData = new Map<string, PermissionRequest>();
+  private readonly pendingElicitations = new Map<
+    string,
+    (response: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }) => void
+  >();
+
+  constructor(private readonly options: AgentManagerOptions) {
+    this.agentsStore = new AgentConfigStore(options.dataDir);
+    this.sessions = new SessionStore(options.dataDir);
+    this.workspaces = new WorkspaceStore(options.dataDir, this.sessions);
+    this.seedDefaults();
+  }
+
+  private seedDefaults(): void {
+    if (this.agentsStore.list().length > 0) return;
+    for (const id of this.options.seedDefaults ?? []) {
+      const entry = getRegistryAgent(id);
+      if (!entry) continue;
+      this.agentsStore.save(id, {
+        type: "registry",
+        command: id,
+        args: [],
+        env: {},
+        description: entry.description,
+        installHint: entry.installHint,
+        displayName: entry.name,
+      });
+    }
+  }
+
+  listAgents(): AgentInfo[] {
+    return this.agentsStore.list().map((entry) => this.agentsStore.describe(entry.name, entry.config));
+  }
+
+  registry(): (RegistryAgentEntry & { installed: boolean })[] {
+    return getAllRegistryAgents().map((entry) => ({
+      ...entry,
+      installed: checkAgentAvailable(entry.command),
+    }));
+  }
+
+  saveConfig(name: string, config: AgentServerConfig): AgentInfo {
+    const entry = this.agentsStore.save(name, config);
+    return this.agentsStore.describe(entry.name, entry.config);
+  }
+
+  removeConfig(name: string): boolean {
+    this.kill(name);
+    return this.agentsStore.remove(name);
+  }
+
+  async start(name: string): Promise<AgentStartResult> {
+    const connection = await this.connect(name);
+    const auth = connection.authInfo;
+    return {
+      name,
+      authMethods: auth.methods.map((method) => method.id),
+      authMethodDetails: auth.methods,
+      authUrl: auth.url,
+      running: connection.alive,
+    };
+  }
+
+  async authenticate(name: string, methodId: string): Promise<{ name: string; authMethods: string[] }> {
+    const connection = await this.connect(name);
+    await connection.authenticate(methodId);
+    return { name, authMethods: connection.authInfo.methods.map((method) => method.id) };
+  }
+
+  private async connect(name: string): Promise<AcpConnection> {
+    const live = this.connections.get(name);
+    if (live?.alive) return live;
+    if (live) this.connections.delete(name);
+
+    const config = this.agentsStore.get(name);
+    if (!config) throw new Error("未配置 agent：" + name);
+
+    let command: string;
+    let args: string[];
+    if (config.type === "registry") {
+      const entry = getRegistryAgent(config.command || "");
+      if (!entry) throw new Error("未知 registry agent：" + config.command);
+      command = entry.command;
+      args = ["acp"];
+    } else {
+      const custom = splitCommand(config.command || "", config.args || []);
+      command = custom.command;
+      args = custom.args;
+    }
+    if (!command) throw new Error("agent 缺少命令");
+    if (!isAbsolute(command) && !checkAgentAvailable(command)) {
+      throw new Error("命令不可用：" + command + "，请先安装");
+    }
+
+    const env: Record<string, string> = { ...config.env };
+    if (config.defaultModel) env.AGENTX_MODEL = config.defaultModel;
+
+    const connection = await AcpConnection.create({
+      command,
+      args,
+      env,
+      cwd: this.options.defaultCwd,
+      clientName: this.options.clientName || "AACPC",
+      onUpdate: (notification) => this.handleUpdate(notification),
+      onPermission: (request) => this.requestPermission(request),
+      onElicitation: (request) => this.requestElicitation(request),
+      onStderr: (line) => this.options.log?.("debug", "[" + name + "] " + line),
+      onExit: (code, signal) => {
+        if (this.connections.get(name) === connection) this.connections.delete(name);
+        for (const session of this.sessions.list()) {
+          if (session.agentName === name && session.status !== "CLOSED") {
+            this.updateStatus(session.id, {
+              status: "CLOSED",
+              lastError: "agent 进程已退出（" + String(code ?? "?") + " / " + String(signal ?? "?") + "）",
+            });
+          }
+        }
+      },
+      log: this.options.log,
+    });
+
+    this.connections.set(name, connection);
+    return connection;
+  }
+
+  private handleUpdate(notification: SessionNotification): void {
+    const session = this.sessions.get(notification.sessionId);
+    if (!session) return;
+    const update = notification.update as unknown as Record<string, unknown>;
+    this.options.onRawUpdate?.(notification.sessionId, update);
+
+    if (update.sessionUpdate === "config_option_update") {
+      this.updateStatus(notification.sessionId, {
+        configOptions: (update.configOptions ?? undefined) as SessionState["configOptions"],
+      });
+      return;
+    }
+
+    const event = eventFromUpdate(update);
+    if (!event) return;
+    if (event.kind === "current_mode" && event.text) {
+      this.updateStatus(notification.sessionId, { mode: event.text });
+    }
+    const updated = this.sessions.appendEvent(notification.sessionId, event);
+    if (updated) {
+      const appended = updated.events[updated.events.length - 1];
+      this.options.emit("session.update", { sessionId: notification.sessionId, event: appended });
+    }
+  }
+
+  private async requestPermission(request: RequestPermissionRequest): Promise<string | null> {
+    const requestId = randomUUID();
+    const payload: PermissionRequest = {
+      requestId,
+      sessionId: request.sessionId,
+      toolCall: request.toolCall,
+      options: request.options.map((option) => ({
+        optionId: option.optionId,
+        name: option.name,
+        kind: option.kind,
+      })),
+    };
+    this.pendingPermissionData.set(requestId, payload);
+    this.options.emit("permission.request", payload);
+    return new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.pendingPermissions.delete(requestId)) {
+          this.pendingPermissionData.delete(requestId);
+          resolve(null);
+        }
+      }, PERMISSION_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingPermissions.set(requestId, (optionId) => {
+        clearTimeout(timer);
+        resolve(optionId);
+      });
+    });
+  }
+
+  private async requestElicitation(
+    request: CreateElicitationRequest,
+  ): Promise<CreateElicitationResponse> {
+    const requestId = randomUUID();
+    const record = request as unknown as Record<string, unknown>;
+    const payload: ElicitationRequest = {
+      requestId,
+      sessionId: typeof record.sessionId === "string" ? record.sessionId : "",
+      message: String(record.message ?? ""),
+      mode: record.mode,
+      requestedSchema: record.requestedSchema,
+      url: typeof record.url === "string" ? record.url : undefined,
+    };
+    this.options.emit("elicitation.request", payload);
+    return new Promise<CreateElicitationResponse>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.pendingElicitations.delete(requestId)) resolve({ action: "cancel" });
+      }, ELICITATION_TIMEOUT_MS);
+      timer.unref?.();
+      this.pendingElicitations.set(requestId, (response) => {
+        clearTimeout(timer);
+        resolve(response as CreateElicitationResponse);
+      });
+    });
+  }
+
+  permissionReply(params: { requestId: string; optionId?: string | null }): { ok: boolean } {
+    const pending = this.pendingPermissions.get(params.requestId);
+    if (!pending) throw new Error("权限请求已失效");
+    this.pendingPermissions.delete(params.requestId);
+    this.pendingPermissionData.delete(params.requestId);
+    pending(params.optionId || null);
+    return { ok: true };
+  }
+
+  elicitationReply(params: {
+    requestId: string;
+    action?: "accept" | "decline" | "cancel";
+    content?: Record<string, unknown>;
+  }): { ok: boolean } {
+    const pending = this.pendingElicitations.get(params.requestId);
+    if (!pending) throw new Error("提问请求已失效");
+    this.pendingElicitations.delete(params.requestId);
+    pending({ action: params.action || "accept", content: params.content });
+    return { ok: true };
+  }
+
+  pendingPermissionRequests(sessionId?: string): PermissionRequest[] {
+    return [...this.pendingPermissionData.values()].filter(
+      (item) => !sessionId || item.sessionId === sessionId,
+    );
+  }
+
+  async newSession(input: NewSessionInput): Promise<SessionState> {
+    const cwd = this.normalizeCwd(input.cwd);
+    const connection = await this.connect(input.agentName);
+    const created = await connection.newSession(cwd);
+    const sessionId = created.sessionId;
+    const config = this.agentsStore.get(input.agentName);
+
+    const mode = input.mode || config?.defaultMode;
+    if (mode) await connection.setMode(sessionId, mode).catch(() => undefined);
+    const model = input.model || config?.defaultModel;
+    if (model) await connection.setModel(sessionId, model).catch(() => undefined);
+
+    const now = new Date().toISOString();
+    const session: SessionState = {
+      id: sessionId,
+      name: input.name?.trim() || input.agentName + " · " + new Date().toLocaleString("zh-CN"),
+      agentName: input.agentName,
+      cwd,
+      status: "OPEN",
+      mode,
+      model,
+      modes: created.modes ?? undefined,
+      configOptions: created.configOptions ?? undefined,
+      createdAt: now,
+      updatedAt: now,
+      events: [],
+    };
+    this.sessions.upsert(session);
+    this.options.emit("session.status", { session });
+    return session;
+  }
+
+  async prompt(params: { sessionId: string; text: string }): Promise<SessionState> {
+    const text = params.text?.trim();
+    if (!text) throw new Error("消息不能为空");
+    const session = this.sessions.get(params.sessionId);
+    if (!session) throw new Error("会话不存在");
+    if (session.status === "RUNNING") throw new Error("该会话正在运行中");
+
+    const connection = await this.connect(session.agentName);
+    if (session.status === "CLOSED") {
+      try {
+        const loaded = await connection.loadSession(session.id, session.cwd);
+        if (!loaded) throw new Error("agent 不支持 loadSession");
+        if (loaded.configOptions) this.updateStatus(session.id, { configOptions: loaded.configOptions });
+      } catch {
+        this.updateStatus(session.id, { status: "ERROR", lastError: "会话无法恢复，请新建会话" });
+        throw new Error("会话无法恢复：agent 不支持 loadSession，请新建会话");
+      }
+    }
+
+    const userEvent = this.sessions.appendEvent(session.id, { kind: "user", text });
+    if (userEvent) {
+      this.options.emit("session.update", {
+        sessionId: session.id,
+        event: userEvent.events[userEvent.events.length - 1],
+      });
+    }
+    this.updateStatus(session.id, { status: "RUNNING", lastError: undefined });
+
+    try {
+      const response = await connection.prompt(session.id, text);
+      const done = this.sessions.appendEvent(session.id, {
+        kind: "done",
+        text: String(response.stopReason),
+        data: response,
+      });
+      if (done) {
+        this.options.emit("session.update", {
+          sessionId: session.id,
+          event: done.events[done.events.length - 1],
+        });
+      }
+      this.updateStatus(session.id, { status: "OPEN", stopReason: String(response.stopReason) });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const failed = this.sessions.appendEvent(session.id, { kind: "error", text: message });
+      if (failed) {
+        this.options.emit("session.update", {
+          sessionId: session.id,
+          event: failed.events[failed.events.length - 1],
+        });
+      }
+      this.updateStatus(session.id, { status: "ERROR", lastError: message });
+    }
+
+    return this.sessions.get(session.id)!;
+  }
+
+  async cancel(sessionId: string): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    const connection = this.connections.get(session.agentName);
+    if (connection?.alive) await connection.cancel(sessionId).catch(() => undefined);
+    return this.updateStatus(sessionId, { status: "OPEN" })!;
+  }
+
+  async close(sessionId: string): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    const connection = this.connections.get(session.agentName);
+    if (connection?.alive) await connection.closeSession(sessionId).catch(() => undefined);
+    return this.updateStatus(sessionId, { status: "CLOSED" })!;
+  }
+
+  async reopen(sessionId: string): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    const connection = await this.connect(session.agentName);
+    const loaded = await connection.loadSession(session.id, session.cwd);
+    if (!loaded) throw new Error("agent 不支持 loadSession");
+    if (loaded.configOptions) this.updateStatus(session.id, { configOptions: loaded.configOptions });
+    return this.updateStatus(session.id, { status: "OPEN", lastError: undefined })!;
+  }
+
+  async deleteSession(sessionId: string): Promise<{ ok: boolean }> {
+    const session = this.sessions.get(sessionId);
+    if (session?.status === "RUNNING") await this.cancel(sessionId).catch(() => undefined);
+    return { ok: this.sessions.delete(sessionId) };
+  }
+
+  async archive(sessionId: string): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    if (session.archivedAt) return session;
+    if (session.status === "RUNNING") await this.cancel(sessionId);
+    const afterCancel = this.sessions.get(sessionId)!;
+    if (afterCancel.status !== "CLOSED") await this.close(sessionId);
+    return this.updateStatus(sessionId, { archivedAt: new Date().toISOString(), pinned: false })!;
+  }
+
+  async unarchive(sessionId: string): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    if (!session.archivedAt) return session;
+    this.sessions.update(sessionId, { archivedAt: undefined });
+    return this.reopen(sessionId);
+  }
+
+  async setPinned(sessionId: string, pinned: boolean): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    if (session.archivedAt && pinned) throw new Error("归档会话不能置顶");
+    return this.updateStatus(sessionId, { pinned })!;
+  }
+
+  async renameSession(sessionId: string, name: string): Promise<SessionState> {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("会话名称不能为空");
+    return this.updateStatus(sessionId, { name: trimmed })!;
+  }
+
+  async setMode(sessionId: string, modeId: string): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    const connection = await this.connect(session.agentName);
+    await connection.setMode(sessionId, modeId);
+    return this.updateStatus(sessionId, { mode: modeId })!;
+  }
+
+  async setModel(sessionId: string, modelId: string): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    const connection = await this.connect(session.agentName);
+    await connection.setModel(sessionId, modelId);
+    return this.updateStatus(sessionId, { model: modelId })!;
+  }
+
+  async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string | boolean,
+  ): Promise<SessionState> {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error("会话不存在");
+    const connection = await this.connect(session.agentName);
+    await connection.setConfigOption(sessionId, configId, value);
+    const configOptions = (session.configOptions || []).map((option) =>
+      option.id === configId ? ({ ...option, currentValue: value } as typeof option) : option,
+    );
+    return this.updateStatus(sessionId, { configOptions })!;
+  }
+
+  kill(name: string): { ok: boolean } {
+    const connection = this.connections.get(name);
+    if (connection) {
+      connection.close();
+      this.connections.delete(name);
+    }
+    for (const session of this.sessions.list()) {
+      if (session.agentName === name && session.status !== "CLOSED") {
+        this.updateStatus(session.id, { status: "CLOSED", lastError: "agent 已被终止" });
+      }
+    }
+    return { ok: true };
+  }
+
+  listSessions(): SessionState[] {
+    return this.sessions.list();
+  }
+
+  getSession(sessionId: string): SessionState | undefined {
+    return this.sessions.get(sessionId);
+  }
+
+  listWorkspaces(): WorkspaceSummary[] {
+    return this.workspaces.list();
+  }
+
+  createWorkspace(path: string, name?: string): WorkspaceSummary {
+    return this.workspaces.create(path, name);
+  }
+
+  renameWorkspace(path: string, name: string): WorkspaceSummary {
+    return this.workspaces.rename(path, name);
+  }
+
+  removeWorkspace(path: string): { ok: boolean } {
+    return this.workspaces.remove(path);
+  }
+
+  stats(): AgentStats[] {
+    const map = new Map<string, AgentStats>();
+    for (const session of this.sessions.list()) {
+      const entry = map.get(session.agentName) || { agentName: session.agentName, sessions: 0, running: 0 };
+      entry.sessions += 1;
+      if (session.status === "RUNNING") entry.running += 1;
+      map.set(session.agentName, entry);
+    }
+    return [...map.values()].sort((a, b) => b.sessions - a.sessions);
+  }
+
+  disposeAll(): void {
+    for (const connection of this.connections.values()) connection.close();
+    this.connections.clear();
+    for (const resolve of this.pendingPermissions.values()) resolve(null);
+    this.pendingPermissions.clear();
+    this.pendingPermissionData.clear();
+    for (const resolve of this.pendingElicitations.values()) resolve({ action: "cancel" });
+    this.pendingElicitations.clear();
+    this.sessions.flush();
+  }
+
+  private updateStatus(sessionId: string, patch: Partial<SessionState>): SessionState | undefined {
+    const session = this.sessions.update(sessionId, patch);
+    if (session) this.options.emit("session.status", { session });
+    return session;
+  }
+
+  private normalizeCwd(input?: string): string {
+    const raw = (input || "").trim();
+    const candidate = raw ? resolve(expandHome(raw)) : resolve(this.options.defaultCwd || homedir());
+    const target = existsSync(candidate) ? candidate : homedir();
+    if (!statSync(target).isDirectory()) throw new Error("工作目录不是文件夹：" + target);
+    return target;
+  }
+}
+
+function eventFromUpdate(update: Record<string, unknown>): SessionEventInput | null {
+  const kind = update.sessionUpdate as string;
+  switch (kind) {
+    case "user_message_chunk":
+      return null;
+    case "agent_message_chunk":
+      return {
+        kind: "agent_message",
+        text: contentText(update.content),
+        data: update,
+        messageId: typeof update.messageId === "string" ? update.messageId : undefined,
+      };
+    case "agent_thought_chunk":
+      return {
+        kind: "agent_thought",
+        text: contentText(update.content),
+        data: update,
+        messageId: typeof update.messageId === "string" ? update.messageId : undefined,
+      };
+    case "tool_call":
+      return { kind: "tool_call", text: String(update.title ?? ""), data: update };
+    case "tool_call_update":
+      return { kind: "tool_call_update", text: String(update.title ?? ""), data: update };
+    case "plan":
+      return { kind: "plan", data: update.entries };
+    case "plan_update":
+      return { kind: "plan_update", data: update };
+    case "plan_removed":
+      return { kind: "plan_removed", data: update };
+    case "current_mode_update":
+      return { kind: "current_mode", text: String(update.currentModeId ?? ""), data: update };
+    case "available_commands_update":
+      return { kind: "available_commands", data: update };
+    case "notice":
+      return {
+        kind: "notice",
+        text: String(update.title ?? update.description ?? "提示"),
+        data: update,
+      };
+    case "usage_update":
+      return { kind: "usage", data: update };
+    default:
+      return null;
+  }
+}
+
+function contentText(content: unknown): string {
+  if (!content) return "";
+  if (Array.isArray(content)) return content.map(contentText).join("");
+  if (typeof content === "object") {
+    const record = content as Record<string, unknown>;
+    if (record.type === "text" && typeof record.text === "string") return record.text;
+    if (typeof record.text === "string") return record.text;
+  }
+  return "";
+}
+
+export type { SessionEvent };

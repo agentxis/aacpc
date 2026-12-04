@@ -1,0 +1,11 @@
+main:
+  push:
+    - stages:
+        - name: install
+          script: node common/scripts/install-run-rush.js install
+        - name: build
+          script: node common/scripts/install-run-rush.js build --to aacpc
+        - name: test
+          script: |
+            cd packages/aacpc
+            npx vitest run

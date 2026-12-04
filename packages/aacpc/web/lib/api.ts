@@ -1,0 +1,160 @@
+import type {
+  AgentStatsView,
+  AgentView,
+  AppConfig,
+  BootstrapResponse,
+  PendingPermission,
+  ServerEvent,
+  SessionMeta,
+  WorkspaceSummary,
+} from "@shared/protocol";
+
+import { getToken } from "./token";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  if (!token) throw new ApiError("缺少访问令牌，请通过 AACPC 打印的地址访问", 401);
+
+  const headers = new Headers(init.headers);
+  headers.set("X-AACPC-Token", token);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(path, { ...init, headers });
+  if (!response.ok) {
+    let message = `请求失败 (${response.status})`;
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body.message) message = body.message;
+    } catch {
+      // ignore
+    }
+    throw new ApiError(message, response.status);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  bootstrap: () => request<BootstrapResponse>("/api/bootstrap"),
+  config: () => request<AppConfig>("/api/config"),
+  updateConfig: (patch: Partial<AppConfig>) =>
+    request<AppConfig>("/api/config", { method: "PATCH", body: JSON.stringify(patch) }),
+  agents: () => request<AgentView[]>("/api/agents"),
+  registry: () => request<import("@shared/protocol").RegistryAgentView[]>("/api/agents/registry"),
+  killAgent: (id: string) =>
+    request<{ ok: boolean }>(`/api/agents/${id}/kill`, { method: "POST" }),
+  createAgent: (input: Partial<AgentView>) =>
+    request<AgentView>("/api/agents", { method: "POST", body: JSON.stringify(input) }),
+  updateAgent: (id: string, patch: Partial<AgentView>) =>
+    request<AgentView>(`/api/agents/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteAgent: (id: string) =>
+    request<{ ok: boolean }>(`/api/agents/${id}`, { method: "DELETE" }),
+  testAgent: (id: string) =>
+    request<{
+      ok: boolean;
+      path?: string;
+      error?: string;
+      authMethods?: string[];
+      authUrl?: string | null;
+      running?: boolean;
+    }>(`/api/agents/${id}/test`),
+  sessions: () => request<SessionMeta[]>("/api/sessions"),
+  stats: () => request<AgentStatsView[]>("/api/stats"),
+  workspaces: () => request<WorkspaceSummary[]>("/api/workspaces"),
+  createWorkspace: (path: string, name?: string) =>
+    request<WorkspaceSummary>("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ path, name }),
+    }),
+  renameWorkspace: (path: string, name: string) =>
+    request<WorkspaceSummary>("/api/workspaces", {
+      method: "PATCH",
+      body: JSON.stringify({ path, name }),
+    }),
+  removeWorkspace: (path: string) =>
+    request<{ ok: boolean }>("/api/workspaces", {
+      method: "DELETE",
+      body: JSON.stringify({ path }),
+    }),
+  session: (id: string) =>
+    request<{ session: SessionMeta; pendingPermissions: PendingPermission[] }>(
+      `/api/sessions/${id}`,
+    ),
+  createSession: (input: { agentId: string; cwd?: string; title?: string }) =>
+    request<SessionMeta>("/api/sessions", { method: "POST", body: JSON.stringify(input) }),
+  deleteSession: (id: string) =>
+    request<{ ok: boolean }>(`/api/sessions/${id}`, { method: "DELETE" }),
+  events: (id: string, since = 0) =>
+    request<ServerEvent[]>(`/api/sessions/${id}/events?since=${since}`),
+  prompt: (id: string, text: string) =>
+    request<{ stopReason?: string; error?: string }>(`/api/sessions/${id}/prompt`, {
+      method: "POST",
+      body: JSON.stringify({ blocks: [{ type: "text", text }] }),
+    }),
+  cancel: (id: string) =>
+    request<{ ok: boolean }>(`/api/sessions/${id}/cancel`, { method: "POST" }),
+  answerPermission: (sessionId: string, requestId: string, optionId: string | null) =>
+    request<{ ok: boolean }>(
+      `/api/sessions/${sessionId}/permissions/${requestId}`,
+      { method: "POST", body: JSON.stringify({ optionId }) },
+    ),
+  replyElicitation: (
+    sessionId: string,
+    requestId: string,
+    action: "accept" | "decline" | "cancel",
+    content?: Record<string, unknown>,
+  ) =>
+    request<{ ok: boolean }>(`/api/elicitations/${requestId}`, {
+      method: "POST",
+      body: JSON.stringify({ action, content, sessionId }),
+    }),
+  authenticate: (sessionId: string, methodId: string) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/auth`, {
+      method: "POST",
+      body: JSON.stringify({ methodId }),
+    }),
+  setMode: (sessionId: string, modeId: string) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/mode`, {
+      method: "POST",
+      body: JSON.stringify({ modeId }),
+    }),
+  setConfigOption: (sessionId: string, configId: string, value: string | boolean) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/config`, {
+      method: "POST",
+      body: JSON.stringify({ configId, value }),
+    }),
+  closeSession: (sessionId: string) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/close`, { method: "POST" }),
+  reopenSession: (sessionId: string) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/reopen`, { method: "POST" }),
+  archiveSession: (sessionId: string) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/archive`, { method: "POST" }),
+  unarchiveSession: (sessionId: string) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/unarchive`, { method: "POST" }),
+  pinSession: (sessionId: string, pinned: boolean) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/pin`, {
+      method: "POST",
+      body: JSON.stringify({ pinned }),
+    }),
+  renameSession: (sessionId: string, name: string) =>
+    request<SessionMeta>(`/api/sessions/${sessionId}/rename`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  dirs: (path?: string) =>
+    request<{
+      path: string;
+      parent: string;
+      entries: { name: string; path: string }[];
+    }>(`/api/fs/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+};
