@@ -1,0 +1,126 @@
+# Releasing AACPC packages to npm
+
+AACPC publishes three public packages:
+
+| Package | Source | Notes |
+| --- | --- | --- |
+| `@aacpc/core` | `packages/core` | ACP client core |
+| `aacpc` | `packages/aacpc` | CLI + web app; bundles `@aacpc/core` at build time |
+| `@aacpc/components` | `packages/components` | React 19 + shadcn/ui components, compiled ESM + CSS |
+
+All three packages are public. The release workflow can publish any subset, or `all`.
+
+The release workflow is [`.github/workflows/release.yml`](.github/workflows/release.yml). It is **manual only**
+(`workflow_dispatch`) and never runs on a pull request.
+
+## 1. One-time npm setup
+
+1. Log in to [npmjs.com](https://www.npmjs.com/) as an account that can publish `aacpc`.
+2. For the `@aacpc` scope (used by `@aacpc/core` and `@aacpc/components`), create the npm organization/scope
+   **`aacpc`**, or change the package names to a scope you already own (for example `@agentxis/core` and
+   `@agentxis/components`). A scope cannot be published unless the account owns it.
+3. Create a **Granular Access Token** with:
+   - read/write access to packages
+   - access to the `aacpc` package and the `@aacpc` scope
+4. In GitHub, open **Settings → Secrets and variables → Actions** and add:
+
+   ```text
+   NPM_TOKEN = <the token>
+   ```
+
+5. Recommended: create an environment named **`npm`** under **Settings → Environments** and add required
+   reviewers. The workflow uses `environment: npm`, so publishing then needs approval.
+
+Never commit the token or put it in `.npmrc`.
+
+## 2. Choose a version
+
+Bump the package(s) you are releasing and update the lockfile:
+
+```bash
+cd packages/core
+npm version patch --no-git-tag-version
+cd ../aacpc
+npm version patch --no-git-tag-version
+cd ../..
+node common/scripts/install-run-rush.js update
+```
+
+Commit the version bump. Use a tag that matches the release, for example:
+
+```bash
+git tag -a aacpc-v0.1.1 -m "aacpc 0.1.1"
+git push --tags
+```
+
+The workflow reads the version from each `package.json`; it does not create tags or commits for you.
+
+## 3. Run the workflow
+
+GitHub → **Actions** → **Release to npm** → **Run workflow**:
+
+| Input | Meaning |
+| --- | --- |
+| `package` | `aacpc`, `core`, `components`, or `all` |
+| `tag` | npm dist-tag, usually `latest` |
+| `dry_run` | `true` runs `npm publish --dry-run` without uploading |
+| `use_token` | `false` uses npm Trusted Publishing (OIDC); `true` uses `NPM_TOKEN` for the first bootstrap publish |
+
+The workflow:
+
+1. checks out the repository
+2. installs Node 22, Rush and dependencies
+3. builds `@aacpc/core`, `@aacpc/components` and `aacpc`
+4. runs typecheck, lint and tests
+5. publishes the selected package(s) with `--access public --provenance`
+
+For the first release, run with `dry_run: true`, inspect the tarball, then run again with `dry_run: false`.
+
+For `aacpc`, trusted publishing is already configured: run with `use_token: false` to validate the pending
+configuration. For a brand-new scoped package (`@aacpc/core` or `@aacpc/components`), configure `NPM_TOKEN` and run
+once with `use_token: true`; after the package exists, configure its Trusted Publisher and use `use_token: false`.
+
+## 4. Trusted publishing (recommended after bootstrap)
+
+npm supports OIDC trusted publishing from GitHub Actions, which avoids storing `NPM_TOKEN`:
+
+1. Publish the first version with the token-based workflow (`use_token: true`) so a new package exists.
+2. On npmjs.com, open the package → **Settings → Trusted publishing**.
+3. Add a GitHub publisher:
+   - Organization/user: `agentxis`
+   - Repository: `aacpc`
+   - Workflow filename: `release.yml`
+   - Environment: `npm`
+4. Keep `id-token: write` and use `use_token: false`; the workflow does not set `NODE_AUTH_TOKEN` for OIDC publishes.
+5. Use npm CLI **11.5.1+** (`npm install -g npm@latest` in the workflow) and keep `--provenance`.
+
+Trusted publishing is per package, so configure it for `aacpc`, `@aacpc/core`, and `@aacpc/components`.
+
+## 5. Verify
+
+```bash
+npm view aacpc version
+npm view @aacpc/core version
+npm view aacpc dist.tarball
+```
+
+Then install in a clean directory:
+
+```bash
+npm i -g aacpc
+aacpc --version
+```
+
+## Manual fallback
+
+If Actions is unavailable:
+
+```bash
+npm login
+cd packages/core
+npm publish --access public --provenance
+cd ../aacpc
+npm publish --access public --provenance
+```
+
+Only publish from a clean, reviewed commit on `main`.

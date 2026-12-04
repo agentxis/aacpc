@@ -1,0 +1,79 @@
+name: Bug report
+description: Report a reproducible problem with AACPC
+title: "[Bug]: "
+labels: ["bug", "needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Do not paste access tokens, API keys, agent env values, or private session data.**
+        For security issues, use the Security tab instead.
+  - type: input
+    id: version
+    attributes:
+      label: AACPC version
+      description: Output of `aacpc --version`
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      placeholder: 22.20.0
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: ACP agent
+      description: Agent name, command, and version if known
+      placeholder: OpenCode 1.15.0 (`opencode`)
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start AACPC with ...
+        2. Create a session with ...
+        3. Send ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Remove tokens, secrets, and personal data.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I removed tokens, secrets, and private data from this report.
+          required: true

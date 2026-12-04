@@ -1,0 +1,44 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "types": [
+      "vite/client"
+    ],
+    "paths": {
+      "@/*": [
+        "./web/*"
+      ],
+      "@shared/*": [
+        "./src/shared/*"
+      ],
+      "@aacpc/components": [
+        "../components/src/index.ts"
+      ],
+      "@aacpc/components/ui/*": [
+        "../components/src/components/ui/*"
+      ],
+      "@aacpc/components/lib/*": [
+        "../components/src/lib/*"
+      ],
+      "@aacpc/components/components/*": [
+        "../components/src/components/*"
+      ]
+    }
+  },
+  "include": [
+    "web",
+    "src/shared"
+  ]
+}

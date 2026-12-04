@@ -1,0 +1,98 @@
+name: Release to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to publish
+        type: choice
+        options: [aacpc, core, components, all]
+        default: aacpc
+      tag:
+        description: npm dist-tag
+        type: string
+        default: latest
+      dry_run:
+        description: Run npm publish --dry-run without uploading
+        type: boolean
+        default: true
+      use_token:
+        description: Use NPM_TOKEN for the first publish (bootstrap); leave false for trusted publishing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Use latest npm
+        run: npm install -g npm@latest
+
+      - name: Configure npm token (bootstrap only)
+        if: ${{ inputs.use_token }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
+
+      - name: Install dependencies
+        run: node common/scripts/install-run-rush.js install
+
+      - name: Build
+        run: node common/scripts/install-run-rush.js build --to aacpc
+
+      - name: Typecheck
+        working-directory: packages/aacpc
+        run: npm run typecheck
+
+      - name: Lint
+        working-directory: packages/aacpc
+        run: npm run lint
+
+      - name: Test
+        working-directory: packages/aacpc
+        run: npm test
+
+      - name: Publish @aacpc/core
+        if: ${{ inputs.package == 'core' || inputs.package == 'all' }}
+        working-directory: packages/core
+        run: |
+          node -e "const p=require('./package.json'); if (!p.version || p.version === '0.0.0') throw new Error('invalid version')"
+          ARGS="--access public --tag ${{ inputs.tag }} --provenance"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          npm publish $ARGS
+
+      - name: Publish @aacpc/components
+        if: ${{ inputs.package == 'components' || inputs.package == 'all' }}
+        working-directory: packages/components
+        run: |
+          node -e "const p=require('./package.json'); if (!p.version || p.version === '0.0.0') throw new Error('invalid version')"
+          ARGS="--access public --tag ${{ inputs.tag }} --provenance"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          npm publish $ARGS
+
+      - name: Publish aacpc
+        if: ${{ inputs.package == 'aacpc' || inputs.package == 'all' }}
+        working-directory: packages/aacpc
+        run: |
+          node -e "const p=require('./package.json'); if (!p.version || p.version === '0.0.0') throw new Error('invalid version')"
+          ARGS="--access public --tag ${{ inputs.tag }} --provenance"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          npm publish $ARGS
