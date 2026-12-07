@@ -16,6 +16,7 @@ All notable changes to AACPC are documented here. The format follows
 ### Changed
 
 - CNB and GitHub CI now share `scripts/ci.sh`; CNB also runs typecheck and lint, and covers feature branch pushes.
+- CI and the npm release workflow run on Node 26.13, so `npm@latest` (required by trusted publishing) installs cleanly.
 - Document the private-CNB / public-GitHub repository model and add `scripts/publish-github.sh` for snapshots.
 
 ## [0.1.0] - 2026-12-04

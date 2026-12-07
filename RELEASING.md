@@ -82,7 +82,7 @@ GitHub → **Actions** → **Release to npm** → **Run workflow**:
 The workflow:
 
 1. checks out the repository
-2. installs Node 22, Rush and dependencies
+2. installs Node 26.13, Rush and dependencies
 3. builds `@aacpc/core`, `@aacpc/components` and `aacpc`
 4. runs typecheck, lint and tests
 5. publishes the selected package(s) with `--access public --provenance`

@@ -25,7 +25,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: "22.20.0"
+          node-version: "26.13.0"
 
       - name: Run checks
         run: bash scripts/ci.sh

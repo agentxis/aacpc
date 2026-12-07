@@ -1,7 +1,7 @@
 main:
   push:
     - docker:
-        image: node:22.20.0
+        image: node:26.13.0
       stages:
         - name: ci
           script: bash scripts/ci.sh
@@ -9,7 +9,7 @@ main:
 $:
   push:
     - docker:
-        image: node:22.20.0
+        image: node:26.13.0
       stages:
         - name: ci
           script: bash scripts/ci.sh
