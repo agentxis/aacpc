@@ -1,6 +1,6 @@
 {
   "name": "aacpc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": false,
   "description": "AACPC — Alternative Agent Client Protocol Client",
   "type": "module",
@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
-    "@fastify/static": "^11.0.0",
+    "@fastify/static": "^10.1.12",
     "@fastify/websocket": "^11.3.8",
     "fastify": "^5.12.8",
     "open": "^11.0.4",

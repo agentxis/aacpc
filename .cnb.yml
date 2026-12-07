@@ -1,11 +1,15 @@
 main:
   push:
-    - stages:
-        - name: install
-          script: node common/scripts/install-run-rush.js install
-        - name: build
-          script: node common/scripts/install-run-rush.js build --to aacpc
-        - name: test
-          script: |
-            cd packages/aacpc
-            npx vitest run
+    - docker:
+        image: node:22.20.0
+      stages:
+        - name: ci
+          script: bash scripts/ci.sh
+
+$:
+  push:
+    - docker:
+        image: node:22.20.0
+      stages:
+        - name: ci
+          script: bash scripts/ci.sh

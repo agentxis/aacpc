@@ -10,6 +10,17 @@ AACPC publishes three public packages:
 
 All three packages are public. The release workflow can publish any subset, or `all`.
 
+## 0. Publish a snapshot first
+
+Development happens in a private CNB repository; the public GitHub repository is a content snapshot. Before
+releasing, publish a fresh snapshot and run this workflow from it:
+
+```bash
+scripts/publish-github.sh main
+```
+
+See `docs/repository.md` for the repository model.
+
 The release workflow is [`.github/workflows/release.yml`](.github/workflows/release.yml). It is **manual only**
 (`workflow_dispatch`) and never runs on a pull request.
 
@@ -53,7 +64,9 @@ git tag -a aacpc-v0.1.1 -m "aacpc 0.1.1"
 git push --tags
 ```
 
-The workflow reads the version from each `package.json`; it does not create tags or commits for you.
+The workflow reads the version from each `package.json`; it does not create tags or commits for you. After a real
+publish of `aacpc`, the workflow installs `aacpc@<version>` into a temporary prefix and runs `aacpc --version` as a
+smoke test.
 
 ## 3. Run the workflow
 

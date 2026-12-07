@@ -15,32 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  ci:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "22.20.0"
 
-      - name: Install dependencies
-        run: node common/scripts/install-run-rush.js install
-
-      - name: Build
-        run: node common/scripts/install-run-rush.js build --to aacpc
-
-      - name: Typecheck
-        working-directory: packages/aacpc
-        run: npm run typecheck
-
-      - name: Lint
-        working-directory: packages/aacpc
-        run: npm run lint
-
-      - name: Test
-        working-directory: packages/aacpc
-        run: npm test
+      - name: Run checks
+        run: bash scripts/ci.sh

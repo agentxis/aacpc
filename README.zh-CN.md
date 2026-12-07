@@ -52,15 +52,19 @@ npm start
 
 启动后终端会打印带访问 token 的本地地址。必须通过该地址访问，不要直接暴露端口。
 
-### 从本地 tarball 全局安装
+### 全局安装
 
-AACPC 尚未发布到公共 npm。可以打包后全局安装：
+```bash
+npm i -g aacpc
+aacpc
+```
+
+如果所用 registry / 镜像尚未同步最新版本，可以安装固定版本，或从本地 tarball 安装：
 
 ```bash
 cd packages/aacpc
 npm pack
 npm i -g ./aacpc-*.tgz
-aacpc
 ```
 
 ## 使用

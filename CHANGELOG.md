@@ -6,6 +6,18 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
+### Fixed
+
+- Use `@fastify/static@^10.1.12` so `npm i -g aacpc` resolves on registries and mirrors that have not picked up
+  11.0.0 yet (fixes the `ETARGET` install failure).
+
+### Changed
+
+- CNB and GitHub CI now share `scripts/ci.sh`; CNB also runs typecheck and lint, and covers feature branch pushes.
+- Document the private-CNB / public-GitHub repository model and add `scripts/publish-github.sh` for snapshots.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

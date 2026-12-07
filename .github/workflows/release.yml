@@ -36,12 +36,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "22.20.0"
 
       - name: Use latest npm
         run: npm install -g npm@latest
@@ -52,23 +52,8 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm config set //registry.npmjs.org/:_authToken "$NODE_AUTH_TOKEN"
 
-      - name: Install dependencies
-        run: node common/scripts/install-run-rush.js install
-
-      - name: Build
-        run: node common/scripts/install-run-rush.js build --to aacpc
-
-      - name: Typecheck
-        working-directory: packages/aacpc
-        run: npm run typecheck
-
-      - name: Lint
-        working-directory: packages/aacpc
-        run: npm run lint
-
-      - name: Test
-        working-directory: packages/aacpc
-        run: npm test
+      - name: Run checks
+        run: bash scripts/ci.sh
 
       - name: Publish @aacpc/core
         if: ${{ inputs.package == 'core' || inputs.package == 'all' }}
@@ -96,3 +81,11 @@ jobs:
           ARGS="--access public --tag ${{ inputs.tag }} --provenance"
           if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           npm publish $ARGS
+
+      - name: Verify aacpc installs from npm
+        if: ${{ (inputs.package == 'aacpc' || inputs.package == 'all') && inputs.dry_run == false }}
+        run: |
+          VERSION=$(node -p "require('./packages/aacpc/package.json').version")
+          cd "$RUNNER_TEMP"
+          npm install -g "aacpc@$VERSION" --prefix "$RUNNER_TEMP/aacpc-smoke" --cache "$RUNNER_TEMP/npm-cache" --no-audit --no-fund
+          "$RUNNER_TEMP/aacpc-smoke/bin/aacpc" --version

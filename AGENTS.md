@@ -27,5 +27,7 @@ cd packages/components && rushx typecheck
 - UI 基础件必须用 shadcn CLI 添加（`npx shadcn@4.24.0 add ... -c packages/components`）；只有 shadcn 没有的才自研。
 - 主题与 token 在 `packages/components/src/styles/globals.css`；不要写死颜色。
 - 服务端只通过 `src/shared/protocol.ts` 与服务端/浏览器共享类型。
-- 默认不发布公共 npm；需要分发时用 `npm pack` 的本地 tarball。下游可通过 `@aacpc/core` 复用 agent 内核。
+- 公共 npm 发布走 GitHub Actions 的 `Release to npm`（见 `RELEASING.md`）；本地分发可用 `npm pack`。下游可通过 `@aacpc/core` 复用 agent 内核。
+- 公开仓库 `agentxis/aacpc` 是 CNB 主仓的内容快照，发布流程见 `docs/repository.md`；不要在 GitHub 上直接开发。
+- 所有检查集中在 `scripts/ci.sh`，CNB 与 GitHub 两条流水线都调用它；不要只改其中一条。
 - 所有改动完成构建/类型检查后再提交；提交前确认 `rush build --to aacpc` 通过。

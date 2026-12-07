@@ -56,15 +56,19 @@ npm start
 
 The server prints a local URL containing an access token. Open that URL; never expose the port without a token.
 
-### Global install from a local tarball
+### Global install
 
-AACPC is not published to the public npm registry yet. Build a tarball and install it globally:
+```bash
+npm i -g aacpc
+aacpc
+```
+
+If your registry/mirror lags behind npm, prefer installing a pinned version or build a tarball:
 
 ```bash
 cd packages/aacpc
 npm pack
 npm i -g ./aacpc-*.tgz
-aacpc
 ```
 
 ## Usage

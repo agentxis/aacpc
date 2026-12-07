@@ -82,6 +82,9 @@ npm run lint
 4. Link related issues with `Fixes #123` or `Refs #123`.
 5. A maintainer will review. Please be responsive to review comments.
 
+Because the public repository is a content snapshot, maintainers import accepted pull requests as patches into the
+internal repository. Your commits may be rebased or squashed, and the change appears in the next public snapshot.
+
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) where practical, for example:
 
 ```text
