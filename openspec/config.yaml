@@ -1,0 +1,39 @@
+schema: spec-driven
+
+context: |
+  AACPC — Alternative Agent Client Protocol Client (MIT, public repository github.com/agentxis/aacpc).
+  Tech stack: Rush monorepo; TypeScript; Node.js >= 22.20; React 19; Vite; Tailwind CSS 4; Fastify; @agentclientprotocol/sdk 2.12.0.
+  Packages: packages/core (@aacpc/core ACP client core), packages/components (@aacpc/components UI), packages/aacpc (aacpc CLI + Fastify API/WebSocket + web app).
+  Workflow: feature branches and pull requests against main; checks run via scripts/ci.sh in GitHub Actions.
+  OpenSpec prose: 中文说明文字；结构标题、SHALL/MUST 与 Scenario 关键字保持英文。
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

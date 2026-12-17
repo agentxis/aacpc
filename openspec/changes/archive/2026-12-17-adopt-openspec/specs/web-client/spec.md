@@ -1,0 +1,109 @@
+## Purpose
+
+AACPC 浏览器界面通过带启动令牌的 REST 与 WebSocket 连接本地服务，提供会话与工作区管理、ACP 聊天时间线、权限与 Elicitation 交互，以及 agent 与设置界面。本能力定义这些界面行为的可观察契约，不规定 React 组件层级。
+
+## ADDED Requirements
+
+### Requirement: 浏览器令牌处理
+
+浏览器客户端 SHALL 在页面加载时从 URL 查询参数 ?token= 读取访问令牌，将其保存到本地存储，并从地址栏 URL 中移除该参数。后续 API 请求 SHALL 在 X-AACPC-Token 请求头中携带该令牌，WebSocket 连接 SHALL 使用该令牌；本地存储中没有令牌时，API 请求 SHALL 失败并提示通过带令牌的本地地址访问。
+
+#### Scenario: 首次带令牌访问
+
+- **WHEN** 浏览器打开服务打印的带 ?token= 的 URL
+- **THEN** 客户端保存令牌并从地址栏移除 token 参数
+- **AND** 后续请求携带该令牌
+
+#### Scenario: 刷新页面后保留令牌
+
+- **WHEN** 用户刷新已保存令牌的页面
+- **THEN** 客户端从本地存储读取令牌并继续访问 API
+
+#### Scenario: 缺少令牌
+
+- **WHEN** 本地存储没有令牌且用户发起 API 请求
+- **THEN** 客户端显示缺少访问令牌的错误提示
+
+### Requirement: 会话与工作区界面
+
+Web 界面 SHALL 按目录展示工作区与会话，并支持注册、重命名与移除工作区，以及会话的置顶、重命名、归档、取消归档、关闭、重开与删除。界面 SHALL 提供会话搜索与过滤、按最近活动排序工作区，并展示工作区内的会话数量。
+
+#### Scenario: 按目录查看会话
+
+- **WHEN** 用户打开主界面
+- **THEN** 界面按工作区展示其会话并显示会话计数
+
+#### Scenario: 管理工作区
+
+- **WHEN** 用户注册、重命名或移除工作区
+- **THEN** 界面通过 API 更新工作区列表并刷新展示
+
+#### Scenario: 管理会话
+
+- **WHEN** 用户置顶、重命名、归档或删除会话
+- **THEN** 界面调用对应 API 并更新会话列表与归档视图
+
+### Requirement: 聊天时间线与流式更新
+
+聊天界面 SHALL 呈现用户消息、agent 消息与思考、工具调用、计划、终端输出与错误，并在消息和思考生成时流式追加文本。进入会话时，界面 SHALL 加载已存储事件并订阅 WebSocket 实时事件；加载完成前收到的实时事件 SHALL 按 seq 合并去重，同一事件不得重复显示。同一 messageId 的文本分片 SHALL 合并到同一条目，tool_call_update SHALL 更新对应工具调用，重复的用户消息回显 SHALL 被忽略。
+
+#### Scenario: 流式显示 agent 回复
+
+- **WHEN** agent 通过多个分片持续返回同一 messageId 的文本
+- **THEN** 界面在单个消息条目中追加文本并保持流式状态直到回合结束
+
+#### Scenario: 加载历史与实时事件合并
+
+- **WHEN** 用户进入会话时历史事件尚未加载完成但 WebSocket 已收到新事件
+- **THEN** 界面在历史加载完成后合并两部分事件
+- **AND** 相同 seq 的事件只出现一次
+
+#### Scenario: 工具调用状态更新
+
+- **WHEN** 同一 toolCallId 收到新的 tool_call_update
+- **THEN** 界面更新该工具调用的状态与内容，不新增重复卡片
+
+#### Scenario: 错误展示
+
+- **WHEN** 会话收到错误事件或 agent 进程异常
+- **THEN** 界面显示错误信息并结束当前流式状态
+
+### Requirement: 权限与 Elicitation 交互
+
+界面 SHALL 将 ACP 权限请求展示给用户，包含工具调用信息与可用选项；用户选择选项或取消后，界面 SHALL 通过 API 提交对应的 optionId 或 null。界面 SHALL 渲染结构化 Elicitation 请求并允许用户接受、拒绝或取消。未处理的权限请求 SHALL 保持可见，收到对应 resolved 事件后 SHALL 从待处理列表移除。
+
+#### Scenario: 用户批准权限请求
+
+- **WHEN** 界面收到 permission.request 且用户点击某个选项
+- **THEN** 界面调用权限响应 API 并提交该选项的 optionId
+- **AND** 对应的待处理权限请求被移除
+
+#### Scenario: 用户取消权限请求
+
+- **WHEN** 用户关闭或取消权限请求
+- **THEN** 界面提交 null 作为权限响应
+
+#### Scenario: 提交 Elicitation
+
+- **WHEN** 界面收到 elicitation.request 且用户提交表单或取消
+- **THEN** 界面调用 Elicitation 响应 API 并提交 accept、decline 或 cancel 结果
+
+### Requirement: Agent 管理与设置界面
+
+Agent 页面 SHALL 列出内置预设与已配置 agent，显示预设的安装状态与安装提示，并支持新增、编辑和删除 agent 配置、测试启动、终止进程与执行认证。设置页面 SHALL 允许用户修改主题、默认工作目录、是否显示思考过程与是否显示工具输出，并将配置保存到服务端。
+
+#### Scenario: 浏览 agent 预设
+
+- **WHEN** 用户打开 Agent 页面
+- **THEN** 界面展示预设目录、安装状态与安装提示
+
+#### Scenario: 编辑自定义 agent
+
+- **WHEN** 用户新增或编辑一个自定义 agent
+- **THEN** 界面通过 API 保存命令、参数、环境变量与显示名称
+- **AND** 刷新后仍显示已保存配置
+
+#### Scenario: 保存设置
+
+- **WHEN** 用户修改主题或默认工作目录
+- **THEN** 界面通过 API 保存配置并在后续启动中保持生效
