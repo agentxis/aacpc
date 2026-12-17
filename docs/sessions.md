@@ -1,0 +1,28 @@
+# 会话操作：关闭、归档与删除
+
+AACPC 中的会话操作只改变本地状态，**都不会删除 agent 自己保存的会话历史**。
+
+| 操作 | 效果 | 数据是否保留 | 如何恢复 |
+| --- | --- | --- | --- |
+| 关闭（Close） | 释放 ACP 会话，停止 agent 处理 | AACPC 本地事件保留，会话仍在列表 | 点击「恢复会话」，或直接继续发送消息（agent 支持 `session/load` 时） |
+| 归档（Archive） | 先关闭，再从默认会话列表隐藏 | AACPC 本地事件保留，`archivedAt` 被记录 | 在「视图 → 归档」中查看并取消归档 |
+| 删除（Delete） | 终止运行中的请求、释放 ACP 会话并移除本地记录 | 删除 AACPC 本地 `sessions.json` 中的会话与事件，不可撤销 | 不会删除 agent 侧会话；之后可通过「导入 agent 已有会话」重新导入 |
+
+## 状态变化
+
+- 新建会话：`OPEN`（界面显示「就绪」）。
+- 发送消息：`RUNNING`（界面显示「运行中」），完成后回到 `OPEN`；出错为 `ERROR`。
+- 关闭/归档/agent 进程退出：`CLOSED`（界面显示「已关闭」）。
+- 归档在关闭基础上增加 `archivedAt`；取消归档会清除 `archivedAt` 并尝试重新打开（不支持 `session/load` 时保持关闭并记录错误）。
+- 删除会先取消运行中的 prompt，并尽力调用 ACP `session/close`，再从本地存储删除。
+
+## 导入 agent 已有会话
+
+通过 `session/list` 读取 agent 侧会话，再通过 `session/load` 恢复上下文。导入后会话的 ID 就是 ACP sessionId；
+如果本地已存在同一会话则直接复用。该功能要求 agent 声明 `loadSession` 与 `sessionCapabilities.list`。
+
+## 界面说明
+
+- 会话标题栏菜单中的「会话操作说明」会解释三种操作。
+- 归档与会话删除前都会展示确认对话框，说明对本地与 agent 侧数据的影响。
+- 侧边栏「视图 → 归档」可切换隐藏归档、显示全部或仅归档。

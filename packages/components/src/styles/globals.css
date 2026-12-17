@@ -151,6 +151,12 @@ img {
   max-width: 100%;
 }
 
+/* 对话框内容超出视口时在内部滚动，避免长表单被裁切。 */
+[data-slot="dialog-content"] {
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
 /* 移动端（<768px）密度优化：收紧卡片内边距与圆角，弱化“PC 后台压缩版”的空旷感。
    未分层规则优先级高于 Tailwind utilities 层，因此可覆盖卡片默认的 --card-spacing 与圆角。 */
 @media (max-width: 767px) {

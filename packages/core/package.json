@@ -21,14 +21,16 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.build.json --noEmit"
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
-    "typescript": "~7.0.2"
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
   },
   "license": "MIT",
   "repository": {
@@ -36,7 +38,7 @@
     "url": "https://github.com/agentxis/aacpc.git",
     "directory": "packages/core"
   },
-  "homepage": "https://github.com/agentxis/aacpc#readme",
+  "homepage": "https://aacpc.agentxis.com",
   "bugs": {
     "url": "https://github.com/agentxis/aacpc/issues"
   },

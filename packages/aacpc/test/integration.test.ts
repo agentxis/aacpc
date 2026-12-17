@@ -1,37 +1,56 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import WebSocket from "ws";
 
 import { startServer, type RunningServer } from "../src/server/server";
 
-const here = fileURLToPath(new URL(".", import.meta.url));
-const mockAgent = join(here, "fixtures", "mock-agent.mjs");
+const mockAgent = fileURLToPath(new URL("../../core/test/fixtures/mock-agent.mjs", import.meta.url));
 const token = "test-token";
 
 let server: RunningServer;
 let dataDir: string;
 let agentId: string;
 
+function baseUrl(): string {
+  return server.url.replace(/\/\?.*$/, "");
+}
+
+async function raw(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("X-AACPC-Token", token);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return fetch(baseUrl() + path, { ...init, headers });
+}
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(server.url.replace(/\/\?.*$/, "") + path, {
-    ...init,
-    headers: {
-      "X-AACPC-Token": token,
-      "Content-Type": "application/json",
-      ...(init.headers ?? {}),
-    },
-  });
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
+  const response = await raw(path, init);
+  if (!response.ok) throw new Error(response.status + " " + (await response.text()));
   return (await response.json()) as T;
+}
+
+async function waitFor<T>(fn: () => Promise<T | undefined>, timeout = 5000): Promise<T> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const value = await fn();
+    if (value !== undefined) return value;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("waitFor timeout");
+}
+
+async function createSession(title = "test"): Promise<{ id: string; status: string }> {
+  return call("/api/sessions", {
+    method: "POST",
+    body: JSON.stringify({ agentId, cwd: dataDir, title }),
+  });
 }
 
 beforeAll(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "aacpc-test-"));
+  await mkdir(join(dataDir, "project"), { recursive: true });
   server = await startServer({
     port: 0,
     host: "127.0.0.1",
@@ -39,14 +58,9 @@ beforeAll(async () => {
     token,
     noOpen: true,
   });
-
   const agent = await call<{ id: string }>("/api/agents", {
     method: "POST",
-    body: JSON.stringify({
-      name: "mock",
-      command: process.execPath,
-      args: [mockAgent],
-    }),
+    body: JSON.stringify({ name: "mock", command: process.execPath, args: [mockAgent] }),
   });
   agentId = agent.id;
 });
@@ -57,25 +71,295 @@ afterAll(async () => {
 });
 
 describe("aacpc server", () => {
-  it("creates a session and streams a prompt", async () => {
-    const session = await call<{ id: string; status: string }>("/api/sessions", {
-      method: "POST",
-      body: JSON.stringify({ agentId, cwd: dataDir, title: "test" }),
-    });
+  it("protects API routes and exposes health/bootstrap", async () => {
+    const health = await fetch(baseUrl() + "/api/health");
+    expect(health.status).toBe(200);
+    const unauthorized = await fetch(baseUrl() + "/api/bootstrap");
+    expect(unauthorized.status).toBe(401);
 
+    const bootstrap = await call<{
+      version: string;
+      config: { defaultAgentId: string; defaultModel: string; defaultPermission: string };
+      agents: { id: string }[];
+      sessions: unknown[];
+      dataDir: string;
+    }>("/api/bootstrap");
+    expect(bootstrap.version).toBeTruthy();
+    expect(bootstrap.config.defaultPermission).toBe("ask");
+    expect(bootstrap.agents.some((agent) => agent.id === "mock")).toBe(true);
+    expect(bootstrap.dataDir).toBe(dataDir);
+  });
+
+  it("lists registry agents and validates agent input", async () => {
+    const registry = await call<Array<{ id: string; installed: boolean }>>("/api/agents/registry");
+    expect(registry.length).toBeGreaterThan(10);
+    expect(registry.some((item) => item.id === "opencode")).toBe(true);
+
+    const invalid = await raw("/api/agents", {
+      method: "POST",
+      body: JSON.stringify({ name: "bad name", command: "x" }),
+    });
+    expect(invalid.status).toBe(400);
+
+    const updated = await call<{ name: string; description: string }>("/api/agents/mock", {
+      method: "PATCH",
+      body: JSON.stringify({ description: "updated" }),
+    });
+    expect(updated.description).toBe("updated");
+    expect(updated.name).toBe("mock");
+  });
+
+  it("updates default config and applies default model to new sessions", async () => {
+    const updated = await call<{ defaultAgentId: string; defaultModel: string; defaultPermission: string }>(
+      "/api/config",
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          defaultAgentId: "mock",
+          defaultModel: "configured-model",
+          defaultPermission: "ask",
+        }),
+      },
+    );
+    expect(updated).toMatchObject({
+      defaultAgentId: "mock",
+      defaultModel: "configured-model",
+      defaultPermission: "ask",
+    });
+    const session = await createSession("default-model");
+    const detail = await call<{ session: { model?: string } }>("/api/sessions/" + session.id);
+    expect(detail.session.model).toBe("configured-model");
+    await call("/api/sessions/" + session.id, { method: "DELETE" });
+  });
+
+  it("creates a session, streams a prompt and replays events", async () => {
+    const session = await createSession();
     expect(session.status).toBe("idle");
 
-    const result = await call<{ stopReason: string }>(`/api/sessions/${session.id}/prompt`, {
+    const result = await call<{ stopReason: string }>("/api/sessions/" + session.id + "/prompt", {
       method: "POST",
       body: JSON.stringify({ blocks: [{ type: "text", text: "hi" }] }),
     });
     expect(result.stopReason).toBe("end_turn");
 
-    const events = await call<Array<{ type: string }>>(
-      `/api/sessions/${session.id}/events`,
+    const events = await call<Array<{ type: string; seq: number }>>(
+      "/api/sessions/" + session.id + "/events",
     );
     expect(events.some((event) => event.type === "user.prompt")).toBe(true);
     expect(events.some((event) => event.type === "session.update")).toBe(true);
     expect(events.some((event) => event.type === "session.turn")).toBe(true);
+    expect(events.map((event) => event.seq)).toEqual([...events.map((event) => event.seq)].sort((a, b) => a - b));
+
+    const sinceFirst = await call<Array<{ seq: number }>>(
+      "/api/sessions/" + session.id + "/events?since=1",
+    );
+    expect(sinceFirst.every((event) => event.seq > 1)).toBe(true);
+    expect(sinceFirst.length).toBe(events.length - 1);
+    const badSince = await raw("/api/sessions/" + session.id + "/events?since=abc");
+    expect(badSince.status).toBe(400);
+    const missing = await call<unknown[]>("/api/sessions/missing/events");
+    expect(missing).toEqual([]);
+  });
+
+  it("answers inline permission requests over HTTP", async () => {
+    const session = await createSession("permission");
+    const prompt = call<{ stopReason: string }>("/api/sessions/" + session.id + "/prompt", {
+      method: "POST",
+      body: JSON.stringify({ blocks: [{ type: "text", text: "use a tool" }] }),
+    });
+    const pending = await waitFor(async () => {
+      const detail = await call<{ pendingPermissions: Array<{ id: string; options: unknown[] }> }>(
+        "/api/sessions/" + session.id,
+      );
+      return detail.pendingPermissions[0];
+    });
+    expect(pending.options).toHaveLength(2);
+    await call("/api/sessions/" + session.id + "/permissions/" + pending.id, {
+      method: "POST",
+      body: JSON.stringify({ optionId: "allow" }),
+    });
+    expect((await prompt).stopReason).toBe("end_turn");
+    const events = await call<Array<{ type: string; update?: { status?: string } }>>(
+      "/api/sessions/" + session.id + "/events",
+    );
+    expect(
+      events.some((event) => event.type === "session.update" && event.update?.status === "completed"),
+    ).toBe(true);
+    await call("/api/sessions/" + session.id, { method: "DELETE" });
+  });
+
+  it("answers elicitation requests and supports default permission policy", async () => {
+    const session = await createSession("elicitation");
+    const prompt = call<{ stopReason: string }>("/api/sessions/" + session.id + "/prompt", {
+      method: "POST",
+      body: JSON.stringify({ blocks: [{ type: "text", text: "need elicitation" }] }),
+    });
+    const pending = await waitFor(async () => {
+      const detail = await call<{ pendingElicitations: Array<{ id: string; message: string }> }>(
+        "/api/sessions/" + session.id,
+      );
+      return detail.pendingElicitations[0];
+    });
+    expect(pending.message).toBe("请选择一个选项");
+    await call("/api/elicitations/" + pending.id, {
+      method: "POST",
+      body: JSON.stringify({ sessionId: session.id, action: "accept", content: { choice: "A" } }),
+    });
+    await prompt;
+    const events = await call<Array<{ type: string; update?: { content?: { text?: string } } }>>(
+      "/api/sessions/" + session.id + "/events",
+    );
+    expect(events.some((event) => event.update?.content?.text?.includes("choice: A"))).toBe(true);
+
+    await call("/api/config", {
+      method: "PATCH",
+      body: JSON.stringify({ defaultPermission: "allow" }),
+    });
+    const auto = await call<{ stopReason: string }>("/api/sessions/" + session.id + "/prompt", {
+      method: "POST",
+      body: JSON.stringify({ blocks: [{ type: "text", text: "tool auto" }] }),
+    });
+    expect(auto.stopReason).toBe("end_turn");
+    const after = await call<Array<{ type: string; update?: { text?: string; sessionUpdate?: string } }>>(
+      "/api/sessions/" + session.id + "/events",
+    );
+    expect(
+      after.some(
+        (event) =>
+          event.update?.text?.includes("自动允许") ||
+          (event.update as { message?: string } | undefined)?.message?.includes("自动允许"),
+      ),
+    ).toBe(true);
+    await call("/api/config", {
+      method: "PATCH",
+      body: JSON.stringify({ defaultPermission: "ask" }),
+    });
+    await call("/api/sessions/" + session.id, { method: "DELETE" });
+  });
+
+  it("closes, reopens, archives, pins, renames and deletes sessions", async () => {
+    const session = await createSession("lifecycle");
+    const closed = await call<{ status: string }>("/api/sessions/" + session.id + "/close", { method: "POST" });
+    expect(closed.status).toBe("closed");
+    const reopened = await call<{ status: string }>("/api/sessions/" + session.id + "/reopen", { method: "POST" });
+    expect(reopened.status).toBe("idle");
+    const archived = await call<{ archivedAt?: string; status: string }>(
+      "/api/sessions/" + session.id + "/archive",
+      { method: "POST" },
+    );
+    expect(archived.archivedAt).toBeTruthy();
+    expect(archived.status).toBe("closed");
+    const unarchived = await call<{ archivedAt?: string }>("/api/sessions/" + session.id + "/unarchive", {
+      method: "POST",
+    });
+    expect(unarchived.archivedAt).toBeUndefined();
+    const pinned = await call<{ pinned?: boolean }>("/api/sessions/" + session.id + "/pin", {
+      method: "POST",
+      body: JSON.stringify({ pinned: true }),
+    });
+    expect(pinned.pinned).toBe(true);
+    const renamed = await call<{ title: string }>("/api/sessions/" + session.id + "/rename", {
+      method: "POST",
+      body: JSON.stringify({ name: "renamed" }),
+    });
+    expect(renamed.title).toBe("renamed");
+    const deleted = await call<{ ok: boolean }>("/api/sessions/" + session.id, { method: "DELETE" });
+    expect(deleted.ok).toBe(true);
+    const missing = await raw("/api/sessions/" + session.id);
+    expect(missing.status).toBe(404);
+  });
+
+  it("lists agent sessions and imports an existing session", async () => {
+    const available = await call<Array<{ sessionId: string; imported: boolean }>>(
+      "/api/agents/" + agentId + "/sessions",
+    );
+    const existing = available.find((item) => item.sessionId === "existing-session");
+    expect(existing).toBeTruthy();
+    expect(existing?.imported).toBe(false);
+    const imported = await call<{ id: string; title: string }>("/api/sessions/import", {
+      method: "POST",
+      body: JSON.stringify({
+        agentId,
+        sessionId: "existing-session",
+        cwd: dataDir,
+        title: "导入会话",
+      }),
+    });
+    expect(imported.id).toBe("existing-session");
+    expect(imported.title).toBe("导入会话");
+    const events = await call<Array<{ update?: { content?: { text?: string } } }>>(
+      "/api/sessions/existing-session/events",
+    );
+    expect(events.some((event) => event.update?.content?.text?.includes("loaded history"))).toBe(true);
+    const invalid = await raw("/api/sessions/import", {
+      method: "POST",
+      body: JSON.stringify({ agentId, sessionId: "" }),
+    });
+    expect(invalid.status).toBe(400);
+    await call("/api/sessions/existing-session", { method: "DELETE" });
+  });
+
+  it("manages workspaces and rejects unknown API paths", async () => {
+    const project = join(dataDir, "project");
+    const created = await call<{ path: string; registered: boolean }>("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ path: project, name: "Project" }),
+    });
+    expect(created.registered).toBe(true);
+    const renamed = await call<{ name: string }>("/api/workspaces", {
+      method: "PATCH",
+      body: JSON.stringify({ path: project, name: "Renamed" }),
+    });
+    expect(renamed.name).toBe("Renamed");
+    const dirs = await call<{ entries: unknown[] }>("/api/fs/dirs?path=" + encodeURIComponent(dataDir));
+    expect(dirs.entries.length).toBeGreaterThan(0);
+    const removed = await call<{ ok: boolean }>("/api/workspaces", {
+      method: "DELETE",
+      body: JSON.stringify({ path: project }),
+    });
+    expect(removed.ok).toBe(true);
+    const notFound = await raw("/api/does-not-exist");
+    expect(notFound.status).toBe(404);
+    expect((await notFound.json()).code).toBe("not_found");
+  });
+
+  it("serves the built web app with SPA fallback", async () => {
+    const index = await fetch(baseUrl() + "/");
+    expect(index.status).toBe(200);
+    expect(await index.text()).toContain("AACPC");
+    const route = await fetch(baseUrl() + "/settings");
+    expect(route.status).toBe(200);
+    expect(await route.text()).toContain("<!doctype html>");
+  });
+
+  it("validates WebSocket token and Origin", async () => {
+    const url = baseUrl().replace(/^http/, "ws") + "/ws?token=" + token;
+    const hello = await new Promise<string>((resolve, reject) => {
+      const ws = new WebSocket(url);
+      ws.on("message", (data) => {
+        resolve(String(data));
+        ws.close();
+      });
+      ws.on("error", reject);
+    });
+    expect(JSON.parse(hello).type).toBe("hello");
+
+    const rejected = await new Promise<number>((resolve) => {
+      const ws = new WebSocket(url, { headers: { Origin: "http://evil.example" } });
+      ws.on("close", (code) => resolve(code));
+      ws.on("error", () => undefined);
+    });
+    expect(rejected).toBe(1008);
+  });
+
+  it("reads and writes files for agent fs requests", async () => {
+    const session = await createSession("fs");
+    await call("/api/sessions/" + session.id + "/prompt", {
+      method: "POST",
+      body: JSON.stringify({ blocks: [{ type: "text", text: "check fs" }] }),
+    });
+    const content = await readFile(join(dataDir, "mock-agent-written.txt"), "utf8");
+    expect(content).toContain("line2");
+    await call("/api/sessions/" + session.id, { method: "DELETE" });
   });
 });

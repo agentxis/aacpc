@@ -2,8 +2,9 @@
 
 **Alternative Agent Client Protocol Client** — a local-first ACP client for the browser.
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Website](https://aacpc.agentxis.com)
 
+[![Website](https://img.shields.io/badge/website-aacpc.agentxis.com-6d5dfc.svg)](https://aacpc.agentxis.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![ACP v1](https://img.shields.io/badge/ACP-v1-6f42c1.svg)](https://agentclientprotocol.com/)
 [![CI](https://github.com/agentxis/aacpc/actions/workflows/ci.yml/badge.svg)](https://github.com/agentxis/aacpc/actions/workflows/ci.yml)
@@ -11,8 +12,10 @@
 
 AACPC is a desktop-class web client for the [Agent Client Protocol](https://agentclientprotocol.com/). It starts
 ACP agents as local child processes, speaks JSON-RPC over stdio, and streams messages, reasoning, tool calls, plans,
-permissions, terminal output and file operations into a fast React UI. Your prompts, credentials and session data
-stay on your machine.
+permissions, and elicitation forms into a fast React UI. Your prompts, credentials, and session data stay on your
+machine.
+
+Official website: **https://aacpc.agentxis.com**
 
 ## Why AACPC
 
@@ -22,26 +25,71 @@ ACP makes agents portable across editors. AACPC gives that protocol a standalone
   your machine unless the agent itself calls an external service.
 - **Multi-agent** — keep several ACP agents configured side by side and switch per session.
 - **Session continuity** — sessions and events are stored on disk and replayed after a reconnect; agents that
-  support `session/load` can be reopened.
-- **Rich ACP surface** — permissions, elicitation, plans, modes, model/config options, terminals, file reads/writes
+  support `session/load` can be reopened, and `session/list` can import existing agent sessions.
+- **Rich ACP surface** — permissions, elicitation, plans, modes, model/config options, terminals, file reads/writes,
   and process cleanup are handled by the client.
+- **Frontend/backend separation** — the browser UI (`@aacpc/web`) and the Fastify server/CLI (`aacpc`) are separate
+  packages that communicate over a typed REST/WebSocket protocol (`@aacpc/protocol`).
 
 ## Features
 
 - 36 built-in agent presets, including OpenCode, Claude Agent, Codex CLI, Gemini CLI, Qwen Code and DeepSeek Harness.
-- Streaming Markdown with typewriter reveal, reasoning traces, tool calls, plans and terminal output.
-- Permission prompts and structured [elicitation](https://agentclientprotocol.com/) forms.
-- Workspaces: group sessions by directory, favorite, archive, rename, search and filter.
+- Streaming Markdown with typewriter reveal, reasoning traces, tool calls, plans, and terminal output.
+- Permission prompts and structured elicitation forms rendered inline in the conversation flow — switching sessions
+  is never blocked by a modal dialog, and pending requests survive a page refresh.
+- Import existing sessions from any agent that supports ACP `session/list` and `session/load`.
+- Workspaces: group sessions by directory, favorite, archive, rename, search, and filter.
 - Model / reasoning-effort / mode selectors driven by ACP `configOptions`.
-- Session close/reopen, archive/unarchive, pin/rename and delete.
-- Local config, agent env, session history and logs under `~/.aacpc` (override with `AACPC_HOME`).
+- Default agent, default model, and default permission policy configured in Settings.
+- Clear session actions: **close**, **archive**, and **delete** have distinct, documented meanings (see
+  [docs/sessions.md](docs/sessions.md)).
+- Local config, agent env, session history, and logs under `~/.aacpc` (override with `AACPC_HOME`).
 
 ## Quick start
 
 ### Requirements
 
-- Node.js **>= 22.20** (see `rush.json`)
-- Rush 5 (the repo bootstraps pnpm automatically)
+- Node.js **>= 22.20** (see `rush.json`) for npm/source installs. The standalone binary bundles its own runtime.
+- Rush 5 (only needed when running from source; the repo bootstraps pnpm automatically).
+
+### npm
+
+The recommended way to install AACPC is npm:
+
+```bash
+npm i -g aacpc
+aacpc
+```
+
+Or run it without a global install:
+
+```bash
+npx aacpc
+```
+
+If your registry/mirror lags behind npm, pin a version or build a tarball:
+
+```bash
+npm i -g aacpc@0.1.1
+# or
+cd packages/aacpc
+npm pack
+npm i -g ./aacpc-*.tgz
+```
+
+### Standalone binary
+
+Prebuilt binaries for Linux, macOS, and Windows are published to
+[GitHub Releases](https://github.com/agentxis/aacpc/releases):
+
+```bash
+curl -fsSL https://aacpc.agentxis.com/install.sh | sh
+aacpc
+```
+
+The installer detects your OS/architecture and puts `aacpc` in `~/.local/bin` (override with `AACPC_INSTALL_DIR`).
+To install a specific release, set `AACPC_VERSION=0.1.1`. You can also download `aacpc-<os>-<arch>` from the Releases
+page manually.
 
 ### From source
 
@@ -55,21 +103,6 @@ npm start
 ```
 
 The server prints a local URL containing an access token. Open that URL; never expose the port without a token.
-
-### Global install
-
-```bash
-npm i -g aacpc
-aacpc
-```
-
-If your registry/mirror lags behind npm, prefer installing a pinned version or build a tarball:
-
-```bash
-cd packages/aacpc
-npm pack
-npm i -g ./aacpc-*.tgz
-```
 
 ## Usage
 
@@ -91,7 +124,7 @@ Data layout:
 
 ```text
 ~/.aacpc/
-├── config.json     # theme, default cwd, UI preferences
+├── config.json     # theme, default cwd/agent/model/permission, UI preferences
 ├── agents.json     # agent commands, args, env and defaults
 ├── sessions.json   # session metadata and event history
 ├── workspaces.json # registered workspaces
@@ -101,13 +134,35 @@ Data layout:
 The first run seeds **OpenCode** as the only default agent. More agents can be added from the **Agent registry** in
 the UI; AACPC never installs binaries automatically.
 
+### Defaults
+
+Open **Settings → 默认 Agent、模型与权限** to configure:
+
+- `defaultAgentId` — preselected agent for new sessions.
+- `defaultModel` — global default model; used when a new session does not specify one (takes precedence over an
+  agent's own `defaultModel`).
+- `defaultPermission` — `ask` (default, always prompt), `allow` (auto-select `allow_once`, otherwise another
+  `allow_*` option), or `deny` (auto-select `reject_once`/`reject_*`, or cancel if unavailable).
+
+### Session actions: close vs archive vs delete
+
+All three actions only change AACPC's local state; none of them deletes the agent's own conversation history.
+
+| Action | What it does |
+| --- | --- |
+| **Close** | Releases the ACP session and stops agent work. Local history stays and the session remains in the list; it can be reopened or continued later. |
+| **Archive** | Closes the session and hides it from the default list. Local history is preserved; unarchive to restore. |
+| **Delete** | Permanently removes the local AACPC session and its event history. The agent-side session is kept and can be imported again later. |
+
+See [docs/sessions.md](docs/sessions.md) for details.
+
 ## Architecture
 
 ```text
-Browser (React 19 + shadcn/ui + TanStack)
-        │  HTTP / WebSocket (token protected)
+Browser (React 19 + shadcn/ui + TanStack) — packages/web (@aacpc/web)
+        │  HTTP / WebSocket (token protected, typed protocol in @aacpc/protocol)
         ▼
-AACPC server (Fastify)
+AACPC server + CLI — packages/aacpc (aacpc)
         │
         ├── @aacpc/core: ACP connections, registry, sessions, workspaces, permissions
         └── child processes: ACP agents over stdio JSON-RPC
@@ -115,9 +170,15 @@ AACPC server (Fastify)
 
 | Package | Role |
 | --- | --- |
-| `packages/core` | `@aacpc/core`: framework-agnostic ACP client, registry, stores and process management |
+| `packages/core` | `@aacpc/core`: framework-agnostic ACP client, registry, stores, and process management |
+| `packages/protocol` | `@aacpc/protocol`: shared REST/WebSocket event and config types (private) |
 | `packages/components` | `@aacpc/components`: shadcn/ui (React Aria) components and ACP chat primitives |
-| `packages/aacpc` | `aacpc`: CLI, Fastify API/WS adapter and the web app |
+| `packages/web` | `@aacpc/web`: browser frontend (Vite/React SPA, private) |
+| `packages/aacpc` | `aacpc`: CLI, Fastify API/WS server, and bundled web assets |
+
+The frontend and backend can be developed independently: `@aacpc/web` runs on Vite (port 5271) and proxies `/api`
+and `/ws` to the server (default `http://127.0.0.1:7317`, override with `AACPC_API_URL`). `aacpc` embeds the built web
+assets for single-command local installs.
 
 ## Development
 
@@ -132,13 +193,17 @@ npm test
 ```
 
 - TypeScript across all packages.
+- Server tests live in `packages/aacpc/test`, core ACP unit tests in `packages/core/test`, component tests in
+  `packages/components/test`, frontend timeline tests in `packages/web/test`, and browser e2e tests in
+  `packages/web/e2e`.
+- Run e2e tests with `cd packages/web && npx playwright install chromium && npm run test:e2e` (or `bash scripts/e2e.sh`).
 - UI primitives are generated with the shadcn CLI under `packages/components/src/components/ui`; ACP-specific
   compositions live in `packages/components/src/components/acp`.
-- The server exposes only typed endpoints in `packages/aacpc/src/shared/protocol.ts`.
+- The server and browser share types only through `@aacpc/protocol`.
 
 ## Releasing
 
-See [RELEASING.md](RELEASING.md) for the npm/GitHub Actions release process.
+See [RELEASING.md](RELEASING.md) for npm releases and the binary release workflow.
 
 ## Contributing
 

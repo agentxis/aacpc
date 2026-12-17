@@ -48,7 +48,7 @@ export function AcpComposer({
         />
         <div className="flex items-center justify-between gap-2">
           <span className="px-1 text-xs text-muted-foreground">
-            {prompting ? "agent 正在响应…" : "ACP · 流式"}
+            {prompting ? "agent 正在响应…" : "输入内容，agent 将流式回复"}
           </span>
           {prompting ? (
             <Button size="icon" variant="outline" onClick={onStop} aria-label="停止">

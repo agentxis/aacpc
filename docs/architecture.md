@@ -1,10 +1,10 @@
 # Architecture
 
 ```text
-Browser (React 19 + shadcn/ui + TanStack)
-   │ REST + WebSocket (127.0.0.1, token)
+Browser (React 19 + shadcn/ui + TanStack) — packages/web (@aacpc/web)
+   │ REST + WebSocket (127.0.0.1, token), types in @aacpc/protocol
    ▼
-AACPC Node process
+AACPC Node process — packages/aacpc (aacpc CLI)
    ├─ Fastify: static assets / API / WebSocket event bus (thin adapter)
    └─ @aacpc/core
         ├─ AcpConnection: ACP v1 over stdio JSON-RPC
@@ -15,6 +15,24 @@ AACPC Node process
         ▼
 ACP agent process (opencode, claude-acp, dsh acp, ...)
 ```
+
+## Packages
+
+| Package | Role |
+| --- | --- |
+| `packages/core` | `@aacpc/core`: framework-agnostic ACP client, registry, stores, permissions, terminals |
+| `packages/protocol` | `@aacpc/protocol`: server/browser shared config, event and session types (private) |
+| `packages/components` | `@aacpc/components`: React UI primitives and ACP chat compositions |
+| `packages/web` | `@aacpc/web`: Vite/React SPA frontend (private) |
+| `packages/aacpc` | `aacpc`: CLI, Fastify server and bundled web assets; also the standalone binary entrypoint |
+
+## Frontend/backend separation
+
+- `packages/web` owns the browser UI and depends on `@aacpc/components` and `@aacpc/protocol` only.
+- `packages/aacpc/src/server` owns REST/WebSocket endpoints and serves the built web assets in production.
+- During development the Vite dev server proxies `/api` and `/ws` to the server (`AACPC_API_URL`, default
+  `http://127.0.0.1:7317`). Shared contracts live in `@aacpc/protocol`.
+- The standalone binary embeds the built web assets in memory; the normal npm server serves `dist/web`.
 
 ## Process model
 
@@ -27,13 +45,17 @@ as closed.
 - Closing a session releases its ACP session; agents that support `session/load` can reopen it.
 - After a server restart, the next prompt reconnects the agent and creates/loads the ACP session. Local history is
   preserved, but agent-side context may be lost.
+- Agents that advertise `sessionCapabilities.list` can have their existing sessions listed with `session/list` and
+  imported with `session/load`.
 
 ## Event flow
 
 - Every server event has a monotonically increasing `seq` and an `at` timestamp.
 - Events are persisted in `sessions.json` and broadcast to every connected WebSocket client.
 - After reconnecting, the browser calls `GET /api/sessions/:id/events?since=<seq>` to replay missing events.
-- `session/update` payloads are normalized into timeline items in `packages/aacpc/web/lib/timeline.ts`.
+- Pending permission and elicitation requests are restored from `GET /api/sessions/:id` after a reload and rendered
+  inline in the chat timeline.
+- `session/update` payloads are normalized into timeline items in `packages/web/src/lib/timeline.ts`.
 
 ## Persistence
 
@@ -47,13 +69,15 @@ as closed.
 ```
 
 Writes are atomic (temporary file + rename); directories use `0700` and files `0600`. Agent environment variables are
-never returned to the browser in plaintext.
+never returned to the browser in plaintext. `config.json` also stores `defaultAgentId`, `defaultModel` and
+`defaultPermission` (`ask` / `allow` / `deny`).
 
 ## Security
 
 - The server binds to loopback by default; REST and WebSocket require the startup token.
 - WebSocket upgrades validate the `Origin` header.
-- Permissions are never auto-approved; unanswered requests time out as cancelled.
+- The default permission policy is `ask`. Users may explicitly configure `allow` or `deny` in Settings; auto-approval
+  should only be used in trusted local environments. Unanswered requests time out as cancelled.
 - `fs` and `terminal` are not a sandbox: an ACP agent can execute local commands. The security boundary is a trusted
   agent plus explicit user approval plus local-only access.
 
@@ -61,4 +85,4 @@ never returned to the browser in plaintext.
 
 `@aacpc/core` is framework-agnostic. ACP connections, agent lifecycle, sessions, workspaces, permissions,
 elicitation, terminals and filesystem handlers live there; downstream clients only need to provide their own
-transport and UI.
+transport and UI. `@aacpc/components` provides the chat primitives for other React ACP panels.

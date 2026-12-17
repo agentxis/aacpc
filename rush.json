@@ -21,9 +21,17 @@
       "versionPolicyName": "aacpc"
     },
     {
+      "packageName": "@aacpc/protocol",
+      "projectFolder": "packages/protocol"
+    },
+    {
       "packageName": "@aacpc/components",
       "projectFolder": "packages/components",
       "versionPolicyName": "aacpc"
+    },
+    {
+      "packageName": "@aacpc/web",
+      "projectFolder": "packages/web"
     },
     {
       "packageName": "aacpc",

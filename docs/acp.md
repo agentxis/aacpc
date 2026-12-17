@@ -7,17 +7,21 @@ ACP v2 仍是 Preview，本版不实现。
 
 | 方法 | 方向 | AACPC |
 |---|---|---|
-| `initialize` | C→A | 声明 fs/terminal/plan/session.notices 能力，记录 agentCapabilities/authMethods |
+| `initialize` | C→A | 声明 fs/terminal/plan/session.notices/elicitation 能力，记录 agentCapabilities/authMethods |
 | `authenticate` | C→A | 认证卡片，按 methodId 调用 |
 | `session/new` | C→A | cwd + mcpServers: [] |
+| `session/load` | C→A | 恢复 CLOSED 会话或导入 agent 已有会话，更新 configOptions/modes |
+| `session/list` | C→A | 列出 agent 已有会话，支持 cursor 分页；仅当 agent 声明 `sessionCapabilities.list` 时可用 |
+| `session/close` | C→A | 关闭会话时释放 ACP 会话（失败不阻塞本地关闭） |
 | `session/prompt` | C→A | 文本 blocks；等待 stopReason |
 | `session/cancel` | C→A 通知 | 停止按钮 |
 | `session/update` | A→C 通知 | 时间线 + sessions.json + WS |
-| `session/request_permission` | A→C | UI 等待，返回 selected/cancelled |
+| `session/request_permission` | A→C | 对话流内联权限卡片；返回 selected/cancelled；默认权限策略可自动处理 |
 | `fs/read_text_file` | A→C | 读取，支持 line/limit |
 | `fs/write_text_file` | A→C | 写文件 + mkdir |
 | `terminal/create/output/wait_for_exit/kill/release` | A→C | 进程、环形缓冲、进程树清理 |
-| `session/set_mode` / `set_config_option` | C→A | 顶部模式选择 / v0.2 配置 |
+| `elicitation/create` | A→C | 对话流内联表单，支持 form/url、enum/oneOf 枚举；返回 accept/decline/cancel |
+| `session/set_mode` / `set_config_option` | C→A | 顶部模式选择 / 配置项 |
 
 ## 能力声明
 
@@ -26,16 +30,34 @@ clientCapabilities: {
   fs: { readTextFile: true, writeTextFile: true },
   terminal: true,
   plan: {},
-  session: { notices: {} },
+  session: { configOptions: { boolean: {} }, notices: {} },
+  elicitation: { form: {}, url: {} },
 }
 ```
 
 只声明已实现能力；UI 按 `agentCapabilities` 隐藏不支持的功能。
+
+## 权限与 Elicitation
+
+- 权限请求与 Elicitation 都通过 WebSocket 推送给浏览器，并持久记录在当前会话的待处理请求中；刷新或重新进入会话时从
+  `GET /api/sessions/:id` 恢复，直接渲染在对话流内，不阻塞切换会话。
+- 权限请求 5 分钟未回应自动取消；Elicitation 5 分钟未回应按 `cancel` 处理。
+- 默认权限策略为 `ask`；设置中可显式选择 `allow`（优先 `allow_once`，否则其他 `allow_*`）或 `deny`（优先
+  `reject_once`，否则其他 `reject_*`，不可用时取消）。自动处理会向会话时间线追加一条 notice。
+- 表单 Elicitation 支持字符串 / 数字 / 布尔 / 枚举字段；枚举支持 `enum` + `enumNames` 与 ACP 规范中的
+  `oneOf: [{ const, title }]`。必填字段未填写时不会提交。
+
+## 导入已有会话
+
+- `GET /api/agents/:id/sessions` 调用 `session/list` 并返回当前 agent 的会话列表（含 `imported` 标记）。
+- `POST /api/sessions/import` 用 `session/load` 恢复上下文并写入本地会话；agent 不支持 `session/load` 时返回错误。
+- 同一 ACP sessionId 已存在时直接返回本地会话，不重复创建。
 
 ## 时间线
 
 - `agent_message_chunk` / `agent_thought_chunk` 按 `messageId` 合并；
 - `tool_call` / `tool_call_update` 按 `toolCallId` 合并状态与内容；
 - `plan` / `plan_update` / `plan_removed` 按 `planId` 维护；
+- `notice` 统一映射为 `message` 字段，支持默认权限策略等本地 notice；
 - 未知 `sessionUpdate` 忽略，保证向前兼容；
 - 用户消息由本地 `user.prompt` 事件渲染，忽略 agent 的 `user_message_chunk` 回显，避免重复。

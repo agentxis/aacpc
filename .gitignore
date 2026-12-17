@@ -116,6 +116,9 @@ lib-shim/
 dist/
 dist-storybook/
 *.tsbuildinfo
+test-results/
+playwright-report/
+blob-report/
 
 # Heft temporary files
 .cache/

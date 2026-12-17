@@ -1,0 +1,93 @@
+name: Build binaries
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["aacpc-v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: binary-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: aacpc-linux-x64
+          - os: ubuntu-24.04-arm
+            asset: aacpc-linux-arm64
+          - os: macos-15
+            asset: aacpc-darwin-arm64
+          - os: macos-15-intel
+            asset: aacpc-darwin-x64
+          - os: windows-latest
+            asset: aacpc-windows-x64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.13.0"
+
+      - name: Install dependencies
+        run: node common/scripts/install-run-rush.js install
+
+      - name: Build web and server
+        run: node common/scripts/install-run-rush.js build --to aacpc
+
+      - name: Build single binary
+        shell: bash
+        run: |
+          cd packages/aacpc
+          npm run build:binary
+          if [ -f dist/binary/aacpc ]; then
+            cp dist/binary/aacpc "${{ matrix.asset }}"
+          else
+            cp dist/binary/aacpc.exe "${{ matrix.asset }}"
+          fi
+
+      - name: Smoke test binary
+        shell: bash
+        run: |
+          cd packages/aacpc
+          if [ -f "${{ matrix.asset }}" ] && [ "${{ runner.os }}" != "Windows" ]; then
+            chmod +x "${{ matrix.asset }}"
+            "./${{ matrix.asset }}" --version
+          fi
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: packages/aacpc/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "AACPC ${TAG#aacpc-}" --generate-notes
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

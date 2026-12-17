@@ -1,0 +1,163 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { AcpConnection } from "../src/acp-connection";
+import type { CreateElicitationRequest, RequestPermissionRequest, SessionNotification } from "@agentclientprotocol/sdk";
+
+const fixture = fileURLToPath(new URL("./fixtures/mock-agent.mjs", import.meta.url));
+const connections: AcpConnection[] = [];
+const tempDirs: string[] = [];
+
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), "aacpc-acp-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+async function connect(options: {
+  onPermission?: (request: RequestPermissionRequest) => Promise<string | null>;
+  onElicitation?: (request: CreateElicitationRequest) => Promise<{ action: "accept"; content?: Record<string, unknown> }>;
+} = {}) {
+  const updates: SessionNotification[] = [];
+  const connection = await AcpConnection.create({
+    command: process.execPath,
+    args: [fixture],
+    env: {},
+    cwd: tempDir(),
+    onUpdate: (notification) => updates.push(notification),
+    onPermission: options.onPermission ?? (async () => "allow"),
+    onElicitation: options.onElicitation ?? (async () => ({ action: "accept", content: {} })),
+  });
+  connections.push(connection);
+  return { connection, updates };
+}
+
+async function waitFor<T>(fn: () => T | undefined, timeout = 5000): Promise<T> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const value = fn();
+    if (value !== undefined) return value;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("waitFor timeout");
+}
+
+afterEach(() => {
+  for (const connection of connections.splice(0)) connection.close();
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("AcpConnection", () => {
+  it("initializes ACP v1 and exposes capabilities", async () => {
+    const { connection } = await connect();
+    expect(connection.alive).toBe(true);
+    expect(connection.capabilities?.loadSession).toBe(true);
+    expect(connection.capabilities?.sessionCapabilities?.list).toBeTruthy();
+    expect(connection.authInfo).toEqual({ methods: [], url: null });
+  });
+
+  it("creates, prompts, configures and closes a session", async () => {
+    const { connection, updates } = await connect();
+    const created = await connection.newSession(tempDir());
+    expect(created.sessionId).toBeTruthy();
+    expect(created.modes?.currentModeId).toBe("default");
+    expect(created.configOptions?.[0]?.id).toBe("model");
+
+    const response = await connection.prompt(created.sessionId, "hello");
+    expect(response.stopReason).toBe("end_turn");
+    expect(updates.some((item) => item.update.sessionUpdate === "agent_message_chunk")).toBe(true);
+
+    await connection.setMode(created.sessionId, "plan");
+    await connection.setConfigOption(created.sessionId, "model", "other-model");
+    await connection.authenticate("noop");
+    await connection.closeSession(created.sessionId);
+  });
+
+  it("bridges permission requests and tool updates", async () => {
+    const permissions: RequestPermissionRequest[] = [];
+    const { connection, updates } = await connect({
+      onPermission: async (request) => {
+        permissions.push(request);
+        return "allow";
+      },
+    });
+    const created = await connection.newSession(tempDir());
+    const response = await connection.prompt(created.sessionId, "use a tool");
+    expect(response.stopReason).toBe("end_turn");
+    expect(permissions).toHaveLength(1);
+    expect(permissions[0]?.options.map((option) => option.kind)).toContain("allow_once");
+    const toolUpdate = updates.find(
+      (item) =>
+        item.update.sessionUpdate === "tool_call_update" && item.update.status === "completed",
+    );
+    expect(toolUpdate).toBeTruthy();
+  });
+
+  it("bridges elicitation forms", async () => {
+    const requests: CreateElicitationRequest[] = [];
+    const { connection, updates } = await connect({
+      onElicitation: async (request) => {
+        requests.push(request);
+        return { action: "accept", content: { choice: "B" } };
+      },
+    });
+    const created = await connection.newSession(tempDir());
+    await connection.prompt(created.sessionId, "need elicitation");
+    expect(requests).toHaveLength(1);
+    const message = updates.find(
+      (item) =>
+        item.update.sessionUpdate === "agent_message_chunk" &&
+        item.update.messageId === "elicitation-result",
+    );
+    expect(message).toBeTruthy();
+    if (message?.update.sessionUpdate === "agent_message_chunk") {
+      expect(JSON.stringify(message.update.content)).toContain("choice: B");
+    }
+  });
+
+  it("handles client filesystem read and write requests", async () => {
+    const { connection, updates } = await connect();
+    const cwd = tempDir();
+    const created = await connection.newSession(cwd);
+    await connection.prompt(created.sessionId, "check fs");
+    expect(readFileSync(join(cwd, "mock-agent-written.txt"), "utf8")).toContain("line2");
+    const message = updates.find(
+      (item) =>
+        item.update.sessionUpdate === "agent_message_chunk" &&
+        item.update.messageId === "fs-result",
+    );
+    expect(message).toBeTruthy();
+    if (message?.update.sessionUpdate === "agent_message_chunk") {
+      expect(JSON.stringify(message.update.content)).toContain("fs read: line2");
+    }
+  });
+
+  it("loads legacy sessions and lists sessions with pagination", async () => {
+    const { connection, updates } = await connect();
+    const loaded = await connection.loadSession("existing-session", process.cwd());
+    expect(loaded).not.toBeNull();
+    expect(updates.some((item) => item.update.sessionUpdate === "agent_message_chunk")).toBe(true);
+
+    const created = await connection.newSession(tempDir());
+    const sessions = await connection.listSessions();
+    expect(sessions?.map((item) => item.sessionId)).toEqual(
+      expect.arrayContaining(["existing-session", created.sessionId]),
+    );
+  });
+
+  it("sends session/cancel and keeps the connection alive", async () => {
+    const { connection, updates } = await connect();
+    const created = await connection.newSession(tempDir());
+    const prompt = connection.prompt(created.sessionId, "please cancel");
+    await waitFor(() =>
+      updates.find((item) => item.update.sessionUpdate === "agent_message_chunk") ? true : undefined,
+    );
+    await connection.cancel(created.sessionId);
+    const response = await prompt;
+    expect(response.stopReason).toBe("cancelled");
+    expect(connection.alive).toBe(true);
+  });
+});

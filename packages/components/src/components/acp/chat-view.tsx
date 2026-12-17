@@ -60,6 +60,7 @@ import {
   TraceTitle,
 } from "../ui/trace";
 import { cn } from "../../lib/utils";
+import { AcpElicitationCard, type ElicitationRequestView } from "./elicitation";
 import { AcpMarkdown } from "./markdown";
 import type {
   PendingPermissionView,
@@ -71,19 +72,27 @@ import type {
 export interface AcpChatViewProps {
   items: TimelineItem[];
   permissions: PendingPermissionView[];
+  elicitations?: ElicitationRequestView[];
   prompting: boolean;
   showThoughts?: boolean;
   defaultToolExpanded?: boolean;
   onAnswerPermission: (requestId: string, optionId: string | null) => void;
+  onAnswerElicitation?: (
+    requestId: string,
+    action: "accept" | "decline" | "cancel",
+    content?: Record<string, unknown>,
+  ) => void;
 }
 
 export function AcpChatView({
   items,
   permissions,
+  elicitations = [],
   prompting,
   showThoughts = true,
   defaultToolExpanded = false,
   onAnswerPermission,
+  onAnswerElicitation,
 }: AcpChatViewProps) {
   const visibleItems = showThoughts
     ? items
@@ -98,7 +107,7 @@ export function AcpChatView({
                 <EmptyHeader>
                   <EmptyTitle>开始对话</EmptyTitle>
                   <EmptyDescription>
-                    在下方输入任务，agent 会通过 ACP 流式返回消息、思考与工具调用。
+                    在下方输入任务，agent 会流式返回消息、思考与工具调用。
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
@@ -127,6 +136,22 @@ export function AcpChatView({
                   permission={permission}
                   onAnswer={onAnswerPermission}
                 />
+              </MessageScrollerItem>
+            ))}
+
+            {elicitations.map((elicitation) => (
+              <MessageScrollerItem
+                key={"elicitation-" + elicitation.id}
+                messageId={"elicitation-" + elicitation.id}
+              >
+                <Message align="start">
+                  <MessageContent>
+                    <AcpElicitationCard
+                      request={elicitation}
+                      onReply={onAnswerElicitation ?? (() => undefined)}
+                    />
+                  </MessageContent>
+                </Message>
               </MessageScrollerItem>
             ))}
 
@@ -170,9 +195,6 @@ function TimelineRow({
       return (
         <Message align="start">
           <MessageContent>
-            <div className="flex items-center gap-2">
-              <Badge variant="secondary">ACP</Badge>
-            </div>
             <Bubble align="start" variant="muted">
               <BubbleContent>
                 <AcpMarkdown streaming={item.streaming} animate={animate}>

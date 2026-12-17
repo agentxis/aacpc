@@ -12,7 +12,7 @@ follow [SECURITY.md](SECURITY.md) instead.
 - Request or discuss a feature with the feature request template.
 - Improve documentation or the Chinese/English README.
 - Add tests for ACP edge cases.
-- Add or fix an agent preset in `packages/aacpc/src/shared/agents.ts`.
+- Add or fix an agent preset in `packages/core/src/registry.ts`.
 
 ## Development setup
 
@@ -39,27 +39,29 @@ npm run dev
 Useful checks:
 
 ```bash
-cd packages/aacpc
-npm run typecheck
-npm run lint
-npm test
+bash scripts/ci.sh
+# browser e2e (needs Playwright Chromium)
+cd packages/web && npx playwright install chromium && npm run test:e2e
 ```
 
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| `packages/core` | Framework-agnostic ACP client, registry, stores and process management |
+| `packages/core` | Framework-agnostic ACP client, registry, stores, permissions and process management |
+| `packages/protocol` | Shared REST/WebSocket config and event types (private) |
 | `packages/components` | shadcn/ui (React Aria) components and ACP chat primitives |
-| `packages/aacpc` | CLI, Fastify API/WebSocket adapter and the React web app |
+| `packages/web` | Browser frontend (Vite/React SPA, private) |
+| `packages/aacpc` | CLI, Fastify API/WebSocket adapter and bundled web assets |
 
-Keep protocol and agent-lifecycle logic in `packages/core`; keep UI-only components in `packages/components`; keep
+Keep protocol and agent-lifecycle logic in `packages/core`; keep shared browser/server types in
+`packages/protocol`; keep UI-only components in `packages/components`; keep frontend routes in `packages/web`; keep
 the HTTP/WS wiring in `packages/aacpc/src/server`.
 
 ## Coding guidelines
 
 - TypeScript everywhere; avoid `any` unless there is a documented reason.
-- Keep the server browser-facing contract in `packages/aacpc/src/shared/protocol.ts`.
+- Keep the server browser-facing contract in `packages/protocol/src/index.ts`.
 - UI primitives under `packages/components/src/components/ui` are generated with the shadcn CLI. Put AACPC-specific
   compositions in `packages/components/src/components/acp`.
 - Use the existing theme tokens; do not hard-code colors.

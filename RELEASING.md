@@ -8,6 +8,8 @@ AACPC publishes three public packages:
 | `aacpc` | `packages/aacpc` | CLI + web app; bundles `@aacpc/core` at build time |
 | `@aacpc/components` | `packages/components` | React 19 + shadcn/ui components, compiled ESM + CSS |
 
+`@aacpc/web` and `@aacpc/protocol` are private workspace packages that are built into `aacpc`; they are not published to npm.
+
 All three packages are public. The release workflow can publish any subset, or `all`.
 
 ## 0. Start from `main`
@@ -132,3 +134,18 @@ npm publish --access public --provenance
 ```
 
 Only publish from a clean, reviewed commit on `main`.
+
+## 6. Binary releases
+
+The **Build binaries** workflow (`.github/workflows/binary.yml`) builds standalone executables with Node's
+`--build-sea` support for Linux x64/arm64, macOS arm64/x64 and Windows x64. It runs on `aacpc-v*` tags or manual
+dispatch and uploads assets named `aacpc-<os>-<arch>` (`.exe` on Windows) to the GitHub Release.
+
+```bash
+git tag -a aacpc-v0.1.2 -m "aacpc 0.1.2 binaries"
+git push origin aacpc-v0.1.2
+```
+
+The user-facing installer is `scripts/install.sh` (mirrored at `site/install.sh` and served from
+https://aacpc.agentxis.com/install.sh). It resolves the latest release or `AACPC_VERSION`, downloads the matching
+asset and installs it to `~/.local/bin/aacpc` (or `AACPC_INSTALL_DIR`).
