@@ -6,6 +6,26 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Official website at [aacpc.agentxis.com](https://aacpc.agentxis.com) (`site/`), linked from GitHub and npm package metadata.
+- npm install instructions (`npm i -g aacpc` / `npx aacpc`) and a standalone binary install path (`install.sh` +
+  GitHub Releases built with Node SEA).
+- Separate frontend package `@aacpc/web` and shared protocol package `@aacpc/protocol`; `aacpc` still bundles web assets.
+- Default agent, default model and default permission policy (`ask` / `allow` / `deny`) in Settings.
+- Import existing agent sessions via ACP `session/list` and `session/load`.
+- Inline Elicitation cards rendered in the chat timeline; pending permissions/elicitations survive reloads.
+- ACP connection, AgentManager, component, server integration and Playwright e2e tests, including an agent-tool workflow.
+- Documentation for session close/archive/delete semantics (`docs/sessions.md`) and agent-tool workflows (`docs/workflows.md`).
+
+### Fixed
+
+- Permission and Elicitation selection no longer uses a blocking full-screen modal dialog; Elicitation supports ACP
+  `oneOf` enum options and required-field validation.
+- Removed the unexplained “ACP” label from chat bubbles and the composer.
+- Fixed dialog sizing/scrolling so long dialogs stay inside the viewport.
+- Fixed agent PATCH wiping `args`/`env` when only some fields were submitted.
+
 ## [0.1.1] - 2026-12-07
 
 ### Fixed

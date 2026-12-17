@@ -23,11 +23,14 @@ import {
 import type {
   AgentInfo,
   AgentManagerOptions,
+  AgentSessionInfo,
   AgentServerConfig,
   AgentStartResult,
   AgentStats,
   ElicitationRequest,
+  ImportSessionInput,
   NewSessionInput,
+  PermissionPolicy,
   PermissionRequest,
   SessionEvent,
   SessionEventInput,
@@ -60,6 +63,7 @@ export class AgentManager {
     string,
     (response: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }) => void
   >();
+  private readonly pendingElicitationData = new Map<string, ElicitationRequest>();
 
   constructor(private readonly options: AgentManagerOptions) {
     this.agentsStore = new AgentConfigStore(options.dataDir);
@@ -150,7 +154,8 @@ export class AgentManager {
     }
 
     const env: Record<string, string> = { ...config.env };
-    if (config.defaultModel) env.AGENTX_MODEL = config.defaultModel;
+    const defaultModel = this.options.getDefaultModel?.() || config.defaultModel;
+    if (defaultModel) env.AGENTX_MODEL = defaultModel;
 
     const connection = await AcpConnection.create({
       command,
@@ -206,6 +211,18 @@ export class AgentManager {
   }
 
   private async requestPermission(request: RequestPermissionRequest): Promise<string | null> {
+    const policy = this.options.getPermissionPolicy?.() ?? "ask";
+    if (policy !== "ask") {
+      const optionId = selectPolicyOption(request.options, policy);
+      this.appendNotice(
+        request.sessionId,
+        policy === "allow"
+          ? "已按默认权限策略自动允许：" + String(request.toolCall.title ?? "工具调用")
+          : "已按默认权限策略自动拒绝：" + String(request.toolCall.title ?? "工具调用"),
+        { source: "permission_policy", policy, optionId },
+      );
+      return optionId;
+    }
     const requestId = randomUUID();
     const payload: PermissionRequest = {
       requestId,
@@ -247,10 +264,14 @@ export class AgentManager {
       requestedSchema: record.requestedSchema,
       url: typeof record.url === "string" ? record.url : undefined,
     };
+    this.pendingElicitationData.set(requestId, payload);
     this.options.emit("elicitation.request", payload);
     return new Promise<CreateElicitationResponse>((resolve) => {
       const timer = setTimeout(() => {
-        if (this.pendingElicitations.delete(requestId)) resolve({ action: "cancel" });
+        if (this.pendingElicitations.delete(requestId)) {
+          this.pendingElicitationData.delete(requestId);
+          resolve({ action: "cancel" });
+        }
       }, ELICITATION_TIMEOUT_MS);
       timer.unref?.();
       this.pendingElicitations.set(requestId, (response) => {
@@ -277,12 +298,19 @@ export class AgentManager {
     const pending = this.pendingElicitations.get(params.requestId);
     if (!pending) throw new Error("提问请求已失效");
     this.pendingElicitations.delete(params.requestId);
+    this.pendingElicitationData.delete(params.requestId);
     pending({ action: params.action || "accept", content: params.content });
     return { ok: true };
   }
 
   pendingPermissionRequests(sessionId?: string): PermissionRequest[] {
     return [...this.pendingPermissionData.values()].filter(
+      (item) => !sessionId || item.sessionId === sessionId,
+    );
+  }
+
+  pendingElicitationRequests(sessionId?: string): ElicitationRequest[] {
+    return [...this.pendingElicitationData.values()].filter(
       (item) => !sessionId || item.sessionId === sessionId,
     );
   }
@@ -296,7 +324,7 @@ export class AgentManager {
 
     const mode = input.mode || config?.defaultMode;
     if (mode) await connection.setMode(sessionId, mode).catch(() => undefined);
-    const model = input.model || config?.defaultModel;
+    const model = input.model || this.options.getDefaultModel?.() || config?.defaultModel;
     if (model) await connection.setModel(sessionId, model).catch(() => undefined);
 
     const now = new Date().toISOString();
@@ -402,9 +430,67 @@ export class AgentManager {
     return this.updateStatus(session.id, { status: "OPEN", lastError: undefined })!;
   }
 
+  async listAgentSessions(agentName: string, cwd?: string): Promise<AgentSessionInfo[]> {
+    const connection = await this.connect(agentName);
+    const listed = await connection.listSessions(cwd);
+    if (!listed) {
+      throw new Error("该 agent 不支持 session/list，无法列出已有会话");
+    }
+    return listed
+      .map((item) => ({
+        sessionId: item.sessionId,
+        title: item.title ?? undefined,
+        cwd: item.cwd,
+        updatedAt: item.updatedAt ?? undefined,
+        imported: Boolean(this.sessions.get(item.sessionId)),
+      }))
+      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+  }
+
+  async importSession(input: ImportSessionInput): Promise<SessionState> {
+    const existing = this.sessions.get(input.sessionId);
+    if (existing) return existing;
+    const connection = await this.connect(input.agentName);
+    if (!connection.capabilities?.loadSession) {
+      throw new Error("该 agent 不支持 session/load，无法导入已有会话");
+    }
+    const cwd = this.normalizeCwd(input.cwd);
+    const now = new Date().toISOString();
+    const session: SessionState = {
+      id: input.sessionId,
+      name: input.name?.trim() || input.agentName + " · 导入会话",
+      agentName: input.agentName,
+      cwd,
+      status: "OPEN",
+      createdAt: input.createdAt || now,
+      updatedAt: input.updatedAt || now,
+      events: [],
+    };
+    this.sessions.upsert(session);
+    try {
+      const loaded = await connection.loadSession(input.sessionId, cwd);
+      if (!loaded) throw new Error("该 agent 不支持 session/load，无法导入已有会话");
+      const updated = this.sessions.update(input.sessionId, {
+        status: "OPEN",
+        modes: loaded.modes ?? session.modes,
+        configOptions: loaded.configOptions ?? session.configOptions,
+        lastError: undefined,
+      });
+      const result = updated ?? session;
+      this.options.emit("session.status", { session: result });
+      return result;
+    } catch (error) {
+      this.sessions.delete(input.sessionId);
+      throw error;
+    }
+  }
+
   async deleteSession(sessionId: string): Promise<{ ok: boolean }> {
     const session = this.sessions.get(sessionId);
-    if (session?.status === "RUNNING") await this.cancel(sessionId).catch(() => undefined);
+    if (!session) return { ok: false };
+    if (session.status === "RUNNING") await this.cancel(sessionId).catch(() => undefined);
+    const connection = this.connections.get(session.agentName);
+    if (connection?.alive) await connection.closeSession(sessionId).catch(() => undefined);
     return { ok: this.sessions.delete(sessionId) };
   }
 
@@ -423,7 +509,12 @@ export class AgentManager {
     if (!session) throw new Error("会话不存在");
     if (!session.archivedAt) return session;
     this.sessions.update(sessionId, { archivedAt: undefined });
-    return this.reopen(sessionId);
+    try {
+      return await this.reopen(sessionId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.updateStatus(sessionId, { status: "CLOSED", lastError: message }) ?? session;
+    }
   }
 
   async setPinned(sessionId: string, pinned: boolean): Promise<SessionState> {
@@ -527,7 +618,17 @@ export class AgentManager {
     this.pendingPermissionData.clear();
     for (const resolve of this.pendingElicitations.values()) resolve({ action: "cancel" });
     this.pendingElicitations.clear();
+    this.pendingElicitationData.clear();
     this.sessions.flush();
+  }
+
+  private appendNotice(sessionId: string, text: string, data?: unknown): void {
+    const updated = this.sessions.appendEvent(sessionId, { kind: "notice", text, data });
+    if (!updated) return;
+    this.options.emit("session.update", {
+      sessionId,
+      event: updated.events[updated.events.length - 1],
+    });
   }
 
   private updateStatus(sessionId: string, patch: Partial<SessionState>): SessionState | undefined {
@@ -600,6 +701,17 @@ function contentText(content: unknown): string {
     if (typeof record.text === "string") return record.text;
   }
   return "";
+}
+
+function selectPolicyOption(
+  options: RequestPermissionRequest["options"],
+  policy: Exclude<PermissionPolicy, "ask">,
+): string | null {
+  const prefix = policy === "allow" ? "allow" : "reject";
+  const preferred = policy === "allow" ? "allow_once" : "reject_once";
+  const matching = options.filter((option) => option.kind.startsWith(prefix));
+  const chosen = matching.find((option) => option.kind === preferred) ?? matching[0];
+  return chosen?.optionId ?? null;
 }
 
 export type { SessionEvent };

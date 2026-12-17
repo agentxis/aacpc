@@ -2,6 +2,9 @@ import type { SessionConfigOption, SessionModeState } from "@agentclientprotocol
 
 export type SessionStatus = "OPEN" | "RUNNING" | "CLOSED" | "ERROR";
 
+/** 默认权限策略：ask 询问用户，allow 自动选择允许项，deny 自动拒绝。 */
+export type PermissionPolicy = "ask" | "allow" | "deny";
+
 export interface AgentServerConfig {
   type: "registry" | "custom";
   command?: string;
@@ -140,6 +143,23 @@ export interface AgentStartResult {
   running: boolean;
 }
 
+export interface AgentSessionInfo {
+  sessionId: string;
+  title?: string;
+  cwd: string;
+  updatedAt?: string;
+  imported: boolean;
+}
+
+export interface ImportSessionInput {
+  agentName: string;
+  sessionId: string;
+  cwd?: string;
+  name?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface NewSessionInput {
   agentName: string;
   cwd?: string;
@@ -155,5 +175,7 @@ export interface AgentManagerOptions {
   emit: (method: string, data: unknown) => void;
   onRawUpdate?: (sessionId: string, update: unknown) => void;
   seedDefaults?: string[];
+  getDefaultModel?: () => string | undefined;
+  getPermissionPolicy?: () => PermissionPolicy;
   log?: (level: "debug" | "info" | "warn" | "error", message: string) => void;
 }

@@ -67,7 +67,7 @@ export function AcpAgentCard({
               )}
             </CardTitle>
             <CardDescription className="mt-1 line-clamp-2">
-              {agent.description || "自定义 ACP agent"}
+              {agent.description || "自定义 Agent"}
             </CardDescription>
             {agent.sessions !== undefined ? (
               <p className="mt-1 text-xs text-muted-foreground">

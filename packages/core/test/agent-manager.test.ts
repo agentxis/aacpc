@@ -1,0 +1,177 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { AgentManager } from "../src/agent-manager";
+import type { PermissionPolicy } from "../src/types";
+
+const fixture = fileURLToPath(new URL("./fixtures/mock-agent.mjs", import.meta.url));
+const dataDirs: string[] = [];
+const workDirs: string[] = [];
+
+function tempDir(prefix: string) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  if (prefix.includes("cwd")) workDirs.push(dir);
+  else dataDirs.push(dir);
+  return dir;
+}
+
+async function waitFor<T>(fn: () => T | undefined, timeout = 5000): Promise<T> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const value = fn();
+    if (value !== undefined) return value;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("waitFor timeout");
+}
+
+function createManager(options: {
+  policy?: () => PermissionPolicy;
+  defaultModel?: () => string | undefined;
+  events?: { method: string; data: unknown }[];
+} = {}) {
+  const events = options.events ?? [];
+  const dataDir = tempDir("aacpc-data-");
+  const cwd = tempDir("aacpc-cwd-");
+  const manager = new AgentManager({
+    dataDir,
+    defaultCwd: cwd,
+    emit: (method, data) => events.push({ method, data }),
+    getDefaultModel: options.defaultModel,
+    getPermissionPolicy: options.policy,
+  });
+  manager.saveConfig("mock", { type: "custom", command: process.execPath, args: [fixture] });
+  return { manager, events, cwd };
+}
+
+afterEach(() => {
+  for (const dir of [...dataDirs, ...workDirs].splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("AgentManager", () => {
+  it("creates sessions with defaults and streams prompt events", async () => {
+    const { manager, events, cwd } = createManager({ defaultModel: () => "global-model" });
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    expect(session.status).toBe("OPEN");
+    expect(session.model).toBe("global-model");
+    expect(session.cwd).toBe(cwd);
+
+    const result = await manager.prompt({ sessionId: session.id, text: "hi" });
+    expect(result.stopReason).toBe("end_turn");
+    expect(result.events.some((event) => event.kind === "user")).toBe(true);
+    expect(result.events.some((event) => event.kind === "agent_message")).toBe(true);
+    expect(result.events.some((event) => event.kind === "done")).toBe(true);
+    expect(events.some((item) => item.method === "session.update")).toBe(true);
+    expect(manager.stats()).toEqual([{ agentName: "mock", sessions: 1, running: 0 }]);
+  });
+
+  it("rejects empty prompts and concurrent prompts", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    await expect(manager.prompt({ sessionId: session.id, text: "   " })).rejects.toThrow("消息不能为空");
+    const running = manager.prompt({ sessionId: session.id, text: "cancel quickly" });
+    await waitFor(() => (manager.getSession(session.id)?.status === "RUNNING" ? true : undefined));
+    await expect(manager.prompt({ sessionId: session.id, text: "second" })).rejects.toThrow(
+      "该会话正在运行中",
+    );
+    await manager.cancel(session.id);
+    await running;
+  });
+
+  it("asks for permission and applies the selected option", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    const pending = manager.prompt({ sessionId: session.id, text: "use a tool" });
+    const request = await waitFor(() => manager.pendingPermissionRequests(session.id)[0]);
+    expect(request.options.map((option) => option.optionId)).toEqual(["allow", "reject"]);
+    manager.permissionReply({ requestId: request.requestId, optionId: "allow" });
+    const result = await pending;
+    expect(result.events.some((event) => event.kind === "tool_call_update")).toBe(true);
+    expect(manager.pendingPermissionRequests(session.id)).toEqual([]);
+  });
+
+  it("auto-allows and auto-denies according to the configured policy", async () => {
+    let policy: PermissionPolicy = "allow";
+    const { manager, cwd } = createManager({ policy: () => policy });
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    const allowResult = await manager.prompt({ sessionId: session.id, text: "tool allow" });
+    expect(manager.pendingPermissionRequests(session.id)).toEqual([]);
+    expect(allowResult.events.some((event) => event.kind === "notice" && event.text?.includes("自动允许"))).toBe(true);
+    const completed = allowResult.events.find((event) => event.kind === "tool_call_update");
+    expect((completed?.data as { status?: string } | undefined)?.status).toBe("completed");
+
+    policy = "deny";
+    const denyResult = await manager.prompt({ sessionId: session.id, text: "tool deny" });
+    expect(denyResult.events.some((event) => event.kind === "notice" && event.text?.includes("自动拒绝"))).toBe(true);
+    const failed = [...denyResult.events].reverse().find((event) => event.kind === "tool_call_update");
+    expect((failed?.data as { status?: string } | undefined)?.status).toBe("failed");
+  });
+
+  it("tracks pending elicitations and replies with structured content", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    const pending = manager.prompt({ sessionId: session.id, text: "need elicitation" });
+    const request = await waitFor(() => manager.pendingElicitationRequests(session.id)[0]);
+    expect(request.message).toBe("请选择一个选项");
+    expect(request.requestedSchema).toBeTruthy();
+    manager.elicitationReply({ requestId: request.requestId, action: "accept", content: { choice: "A" } });
+    const result = await pending;
+    expect(manager.pendingElicitationRequests(session.id)).toEqual([]);
+    expect(
+      result.events.some(
+        (event) => event.kind === "agent_message" && event.text?.includes("choice: A"),
+      ),
+    ).toBe(true);
+  });
+
+  it("distinguishes close, archive and delete semantics", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    await manager.prompt({ sessionId: session.id, text: "hi" });
+    const eventCount = manager.getSession(session.id)!.events.length;
+
+    const closed = await manager.close(session.id);
+    expect(closed.status).toBe("CLOSED");
+    expect(manager.getSession(session.id)!.events).toHaveLength(eventCount);
+    const reopened = await manager.reopen(session.id);
+    expect(reopened.status).toBe("OPEN");
+
+    const archived = await manager.archive(session.id);
+    expect(archived.archivedAt).toBeTruthy();
+    expect(archived.status).toBe("CLOSED");
+    expect(manager.getSession(session.id)).toBeDefined();
+    const unarchived = await manager.unarchive(session.id);
+    expect(unarchived.archivedAt).toBeUndefined();
+    expect(unarchived.status).toBe("OPEN");
+
+    expect(await manager.deleteSession(session.id)).toEqual({ ok: true });
+    expect(manager.getSession(session.id)).toBeUndefined();
+    expect(await manager.deleteSession(session.id)).toEqual({ ok: false });
+  });
+
+  it("lists and imports existing agent sessions", async () => {
+    const { manager, cwd } = createManager();
+    const available = await manager.listAgentSessions("mock");
+    expect(available.map((item) => item.sessionId)).toContain("existing-session");
+    expect(available.find((item) => item.sessionId === "existing-session")?.imported).toBe(false);
+
+    const imported = await manager.importSession({
+      agentName: "mock",
+      sessionId: "existing-session",
+      cwd: process.cwd(),
+      name: "导入的会话",
+    });
+    expect(imported.id).toBe("existing-session");
+    expect(imported.name).toBe("导入的会话");
+    expect(imported.events.some((event) => event.kind === "agent_message")).toBe(true);
+    const after = await manager.listAgentSessions("mock");
+    expect(after.find((item) => item.sessionId === "existing-session")?.imported).toBe(true);
+    const again = await manager.importSession({ agentName: "mock", sessionId: "existing-session", cwd });
+    expect(again.id).toBe("existing-session");
+  });
+});

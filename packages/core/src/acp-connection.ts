@@ -281,8 +281,23 @@ export class AcpConnection {
     await this.conn.agent.request(methods.agent.session.close, { sessionId });
   }
 
-  async listSessions(cwd?: string): Promise<ListSessionsResponse> {
-    return this.conn.agent.request(methods.agent.session.list, { cwd });
+  async listSessions(cwd?: string): Promise<ListSessionsResponse["sessions"] | null> {
+    if (!this.capabilities?.sessionCapabilities?.list) return null;
+    const sessions: ListSessionsResponse["sessions"] = [];
+    let cursor: string | null | undefined;
+    for (let page = 0; page < 20; page += 1) {
+      const params: { cwd?: string; cursor?: string | null } = {};
+      if (cwd) params.cwd = cwd;
+      if (cursor) params.cursor = cursor;
+      const response = await this.conn.agent.request<ListSessionsResponse>(
+        methods.agent.session.list,
+        params,
+      );
+      sessions.push(...response.sessions);
+      if (!response.nextCursor || response.nextCursor === cursor) break;
+      cursor = response.nextCursor;
+    }
+    return sessions;
   }
 
   close(): void {

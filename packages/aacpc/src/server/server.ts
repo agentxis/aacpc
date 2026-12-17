@@ -19,25 +19,29 @@ import {
 } from "@aacpc/core";
 
 import type {
+  AgentSessionView,
   AgentView,
   AppConfig,
   BootstrapResponse,
   CreateSessionRequest,
+  ElicitationSchemaView,
+  ImportSessionRequest,
   PromptRequest,
   ServerEvent,
   SessionMeta,
-} from "../shared/protocol.js";
+} from "@aacpc/protocol";
 import { AACPC_VERSION } from "../shared/version.js";
 import { AppConfigStore } from "./config-store.js";
+import { contentTypeFor, embeddedWebAssets } from "./embedded-web.js";
 import { Logger } from "./logger.js";
 import { resolveDataDir } from "./paths.js";
 
 const agentInput = z.object({
   name: z.string().min(1).max(120),
-  description: z.string().max(500).optional().default(""),
+  description: z.string().max(500).optional(),
   command: z.string().min(1).max(500),
-  args: z.array(z.string().max(500)).optional().default([]),
-  env: z.record(z.string(), z.string()).optional().default({}),
+  args: z.array(z.string().max(500)).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   installHint: z.string().max(500).optional(),
   type: z.enum(["registry", "custom"]).optional(),
   presetId: z.string().optional(),
@@ -61,10 +65,16 @@ export interface RunningServer {
 }
 
 function webRoot(): string {
+  if (process.env.AACPC_WEB_DIR) {
+    const configured = resolve(process.env.AACPC_WEB_DIR);
+    if (existsSync(join(configured, "index.html"))) return configured;
+  }
   const bundled = resolve(dirname(fileURLToPath(import.meta.url)), "../web");
   if (existsSync(join(bundled, "index.html"))) return bundled;
   const cwd = resolve(process.cwd(), "dist/web");
   if (existsSync(join(cwd, "index.html"))) return cwd;
+  const monorepo = resolve(process.cwd(), "../web/dist");
+  if (existsSync(join(monorepo, "index.html"))) return monorepo;
   return bundled;
 }
 
@@ -126,7 +136,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         sessionId: string;
         message: string;
         mode: unknown;
-        requestedSchema?: unknown;
+        requestedSchema?: ElicitationSchemaView;
         url?: string;
       };
       broadcast({
@@ -146,11 +156,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
   };
 
-  const manager = new AgentManager({
+const manager = new AgentManager({
     dataDir,
     defaultCwd: configStore.read().defaultCwd,
     clientName: "AACPC",
     seedDefaults: ["opencode"],
+    getDefaultModel: () => {
+      const value = configStore.read().defaultModel;
+      return value.trim() || undefined;
+    },
+    getPermissionPolicy: () => configStore.read().defaultPermission,
     emit,
     log: (level, message) => {
       if (level === "error") logger.error(message);
@@ -167,11 +182,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
 
   await app.register(fastifyWebsocket);
-  await app.register(fastifyStatic, {
-    root: webRoot(),
-    prefix: "/",
-    cacheControl: false,
-  });
+  const embedded = embeddedWebAssets();
+  if (!embedded) {
+    await app.register(fastifyStatic, {
+      root: webRoot(),
+      prefix: "/",
+      cacheControl: false,
+    });
+  }
 
   app.addHook("onRequest", async (request, reply) => {
     const url = request.url.split("?")[0] ?? "";
@@ -185,6 +203,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   app.setNotFoundHandler((request, reply) => {
     if (request.url.startsWith("/api/") || request.url.startsWith("/ws")) {
       return reply.code(404).send({ code: "not_found", message: "接口不存在" });
+    }
+    if (request.method === "GET" && embedded) {
+      const urlPath = decodeURIComponent(request.url.split("?")[0] ?? "/");
+      const name = urlPath.replace(/^\/+/, "");
+      const asset = embedded.get(name) ?? (name === "" ? embedded.get("index.html") : undefined);
+      if (asset) return reply.type(contentTypeFor(name || "index.html")).send(asset);
+      const index = embedded.get("index.html");
+      if (index) return reply.type("text/html; charset=utf-8").send(index);
     }
     const index = join(webRoot(), "index.html");
     if (request.method === "GET" && existsSync(index)) {
@@ -221,8 +247,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return reply.code(400).send({ code: "invalid_input", message: "agent 配置无效" });
     }
     const key = parsed.data.presetId || parsed.data.name;
-    const agent = manager.saveConfig(key, toAgentConfig(parsed.data));
-    return reply.send(toAgentView(agent));
+    try {
+      const agent = manager.saveConfig(key, toAgentConfig(parsed.data));
+      return reply.send(toAgentView(agent));
+    } catch (error) {
+      return reply.code(400).send({
+        code: "invalid_agent_config",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   });
 
   app.patch("/api/agents/:id", async (request, reply) => {
@@ -245,12 +278,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     };
     const key =
       existing.type === "registry" || existing.presetId ? existing.name : merged.name;
-    const agent = manager.saveConfig(
-      key,
-      toAgentConfig({ ...merged, name: merged.name }),
-    );
-    if (key !== id) manager.removeConfig(id);
-    return reply.send(toAgentView(agent));
+    try {
+      const agent = manager.saveConfig(
+        key,
+        toAgentConfig({ ...merged, name: merged.name }),
+      );
+      if (key !== id) manager.removeConfig(id);
+      return reply.send(toAgentView(agent));
+    } catch (error) {
+      return reply.code(400).send({
+        code: "invalid_agent_config",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   });
 
   app.delete("/api/agents/:id", async (request) => {
@@ -273,6 +313,21 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return manager.kill(id);
   });
 
+  app.get("/api/agents/:id/sessions", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const query = request.query as { cwd?: string };
+    try {
+      const sessions = await manager.listAgentSessions(id, query.cwd);
+      const views: AgentSessionView[] = sessions;
+      return reply.send(views);
+    } catch (error) {
+      return reply.code(400).send({
+        code: "agent_sessions_unavailable",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
   app.post("/api/agents/:id/authenticate", async (request, reply) => {
     const { id } = request.params as { id: string };
     const parsed = z.object({ methodId: z.string().min(1) }).safeParse(request.body);
@@ -290,6 +345,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         agentId: z.string().min(1),
         cwd: z.string().optional(),
         title: z.string().max(200).optional(),
+        model: z.string().max(200).optional(),
+        mode: z.string().max(200).optional(),
       })
       .safeParse(request.body);
     if (!parsed.success) {
@@ -300,8 +357,43 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       agentName: input.agentId,
       cwd: input.cwd,
       name: input.title,
+      model: input.model,
+      mode: input.mode,
     });
     return reply.send(toSessionMeta(session));
+  });
+
+  app.post("/api/sessions/import", async (request, reply) => {
+    const parsed = z
+      .object({
+        agentId: z.string().min(1),
+        sessionId: z.string().min(1),
+        cwd: z.string().optional(),
+        title: z.string().max(200).optional(),
+        createdAt: z.string().optional(),
+        updatedAt: z.string().optional(),
+      })
+      .safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "导入参数无效" });
+    }
+    const input = parsed.data as ImportSessionRequest;
+    try {
+      const session = await manager.importSession({
+        agentName: input.agentId,
+        sessionId: input.sessionId,
+        cwd: input.cwd,
+        name: input.title,
+        createdAt: input.createdAt,
+        updatedAt: input.updatedAt,
+      });
+      return reply.send(toSessionMeta(session));
+    } catch (error) {
+      return reply.code(400).send({
+        code: "import_failed",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   });
 
   app.get("/api/sessions/:id", async (request, reply) => {
@@ -315,6 +407,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         sessionId: item.sessionId,
         toolCall: item.toolCall,
         options: item.options,
+        createdAt: new Date().toISOString(),
+      })),
+      pendingElicitations: manager.pendingElicitationRequests(id).map((item) => ({
+        id: item.requestId,
+        sessionId: item.sessionId,
+        message: item.message,
+        mode: item.mode,
+        requestedSchema: item.requestedSchema,
+        url: item.url,
         createdAt: new Date().toISOString(),
       })),
     });
@@ -689,7 +790,6 @@ function toServerEvent(event: CoreSessionEvent, sessionId: string): ServerEvent 
     case "tool_call_update":
     case "plan_update":
     case "plan_removed":
-    case "notice":
     case "usage":
     case "available_commands": {
       const raw = (event.data ?? {}) as Record<string, unknown>;
@@ -697,6 +797,21 @@ function toServerEvent(event: CoreSessionEvent, sessionId: string): ServerEvent 
         type: "session.update",
         ...base,
         update: { ...raw, sessionUpdate: String(raw.sessionUpdate ?? event.kind) } as never,
+      };
+    }
+    case "notice": {
+      const raw = (event.data ?? {}) as Record<string, unknown>;
+      return {
+        type: "session.update",
+        ...base,
+        update: {
+          ...raw,
+          sessionUpdate: "notice",
+          message:
+            typeof raw.message === "string"
+              ? raw.message
+              : event.text ?? (typeof raw.text === "string" ? raw.text : "提示"),
+        } as never,
       };
     }
     case "plan":

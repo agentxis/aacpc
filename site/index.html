@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AACPC — Alternative Agent Client Protocol Client</title>
+  <meta name="description" content="AACPC 是本地优先的 Agent Client Protocol (ACP) 浏览器客户端：一个本地服务连接多个 ACP agent，在浏览器中统一对话、管理会话与工具权限。" />
+  <meta property="og:title" content="AACPC — 本地优先的 ACP 客户端" />
+  <meta property="og:description" content="本地运行、多 Agent、完整 ACP 能力、会话与工作区管理。" />
+  <meta property="og:url" content="https://aacpc.agentxis.com" />
+  <meta name="theme-color" content="#0b0b12" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="/">
+      <span class="brand-mark">A</span>
+      <span>AACPC</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#features">功能</a>
+      <a href="#install">安装</a>
+      <a href="#agents">Agent</a>
+      <a href="https://github.com/agentxis/aacpc" target="_blank" rel="noreferrer">GitHub</a>
+      <a class="nav-cta" href="#install">开始使用</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Alternative Agent Client Protocol Client</p>
+        <h1>在浏览器里，<br /><span>连接你的所有 ACP Agent</span></h1>
+        <p class="lead">
+          AACPC 是一个本地优先的 ACP 客户端。它在本机启动 ACP agent 子进程，通过 stdio JSON-RPC
+          通信，把消息、思考、工具调用、计划、权限确认与 Elicitation 流式呈现在统一界面中。
+          数据留在你的机器上。
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#install">安装 AACPC</a>
+          <a class="btn ghost" href="https://github.com/agentxis/aacpc" target="_blank" rel="noreferrer">查看源码</a>
+        </div>
+        <div class="hero-meta">
+          <span>MIT License</span>
+          <span>Node.js ≥ 22.20</span>
+          <span>ACP v1</span>
+          <span>本地优先</span>
+        </div>
+      </div>
+      <div class="hero-panel" aria-hidden="true">
+        <div class="panel-bar"><i></i><i></i><i></i><span>aacpc</span></div>
+        <div class="panel-body">
+          <div class="chat user">帮我检查这个仓库并修复测试</div>
+          <div class="chat tool"><b>read_file</b><span>README.md</span><em>完成</em></div>
+          <div class="chat tool"><b>run_tests</b><span>npm test</span><em>运行中</em></div>
+          <div class="chat agent">
+            测试已经通过。<span>已修改 3 个文件，新增 12 个测试用例。</span>
+          </div>
+          <div class="chat ask">需要确认：是否允许写入文件？<div class="ask-buttons"><span>允许一次</span><span>拒绝</span></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="section-head">
+        <p class="eyebrow">Why AACPC</p>
+        <h2>把 ACP 协议变成一个独立的本地工作台</h2>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>本地优先</h3>
+          <p>服务默认只监听 127.0.0.1，REST 与 WebSocket 都由启动令牌保护；会话与配置保存在 <code>~/.aacpc</code>。</p>
+        </article>
+        <article class="card">
+          <h3>多 Agent 并存</h3>
+          <p>内置 36 个 ACP agent 预设，包括 OpenCode、Claude Agent、Codex CLI、Gemini CLI、Qwen Code 与 DeepSeek Harness，按会话切换。</p>
+        </article>
+        <article class="card">
+          <h3>完整的 ACP 能力</h3>
+          <p>权限请求、Elicitation、计划、模式、模型配置、终端、文件读写、会话加载与进程清理。</p>
+        </article>
+        <article class="card">
+          <h3>会话连续性</h3>
+          <p>会话事件落盘并支持断线重放；支持 <code>session/list</code> 的 agent 可以导入已有会话，支持 <code>session/load</code> 的会话可恢复。</p>
+        </article>
+        <article class="card">
+          <h3>对话流内交互</h3>
+          <p>权限确认与结构化提问直接出现在对话流中，不阻塞切换会话，也能在刷新后恢复待处理请求。</p>
+        </article>
+        <article class="card">
+          <h3>前后端分离</h3>
+          <p>浏览器前端与 Fastify 后端分属独立包，通过类型化 REST / WebSocket 协议通信，可分别开发、构建与部署。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="section-head">
+        <p class="eyebrow">Install</p>
+        <h2>三种安装方式</h2>
+      </div>
+      <div class="grid install-grid">
+        <article class="card">
+          <h3>npm</h3>
+          <pre><code>npm i -g aacpc
+aacpc</code></pre>
+          <p>需要 Node.js ≥ 22.20。也可以安装固定版本：<code>npm i -g aacpc@0.1.1</code>。</p>
+        </article>
+        <article class="card">
+          <h3>二进制</h3>
+          <pre><code>curl -fsSL https://aacpc.agentxis.com/install.sh | sh</code></pre>
+          <p>脚本会下载 GitHub Release 中对应系统的独立可执行文件到 <code>~/.local/bin/aacpc</code>。也可以手动从 Releases 下载。</p>
+        </article>
+        <article class="card">
+          <h3>从源码</h3>
+          <pre><code>git clone https://github.com/agentxis/aacpc.git
+cd aacpc
+node common/scripts/install-run-rush.js update
+node common/scripts/install-run-rush.js build --to aacpc
+cd packages/aacpc && npm start</code></pre>
+          <p>需要 Rush 5（仓库会自动引导 pnpm）。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="agents" class="section">
+      <div class="section-head">
+        <p class="eyebrow">Agents</p>
+        <h2>连接你常用的 ACP Agent</h2>
+        <p class="section-note">AACPC 不会自动安装 agent 二进制；在「Agents」页添加或选择预设后即可使用。</p>
+      </div>
+      <div class="agents">
+        <span>OpenCode</span>
+        <span>Claude Agent</span>
+        <span>Codex CLI</span>
+        <span>Gemini CLI</span>
+        <span>Qwen Code</span>
+        <span>DeepSeek Harness</span>
+        <span>Kimi CLI</span>
+        <span>GitHub Copilot</span>
+        <span>Cursor</span>
+        <span>Goose</span>
+        <span>Cline</span>
+        <span>+26 more</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <div>
+        <span class="brand-mark small">A</span>
+        <strong>AACPC</strong>
+        <p>Alternative Agent Client Protocol Client · MIT License</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/agentxis/aacpc" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://www.npmjs.com/package/aacpc" target="_blank" rel="noreferrer">npm</a>
+        <a href="https://agentclientprotocol.com/" target="_blank" rel="noreferrer">ACP</a>
+        <a href="https://github.com/agentxis/aacpc/blob/main/docs/architecture.md" target="_blank" rel="noreferrer">文档</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

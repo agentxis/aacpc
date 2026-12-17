@@ -74,7 +74,7 @@ export function AcpAgentForm({
       <DialogHeader>
         <DialogTitle>{value.id ? "编辑 Agent" : "添加 Agent"}</DialogTitle>
         <DialogDescription>
-          填写启动 ACP agent 的命令；参数按空格拆分，环境变量每行一个 KEY=VALUE。
+          填写启动 Agent 的命令；参数按空格拆分，环境变量每行一个 KEY=VALUE。
         </DialogDescription>
       </DialogHeader>
 

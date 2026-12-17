@@ -20,4 +20,4 @@ import { cn } from "@aacpc/components/lib/utils";
 ```
 
 The package ships compiled ESM + declarations and a Tailwind-compatible `styles.css`. React 19 is a peer
-dependency. See the [AACPC repository](https://github.com/agentxis/aacpc) for the full app.
+dependency. See the [AACPC repository](https://github.com/agentxis/aacpc) and the official website [aacpc.agentxis.com](https://aacpc.agentxis.com) for the full app.

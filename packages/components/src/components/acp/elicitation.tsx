@@ -1,14 +1,8 @@
-import { useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { useId, useState } from "react";
+import { ExternalLink, MessageCircleQuestion } from "lucide-react";
 
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "../ui/card";
 import { Field, FieldLabel } from "../ui/field";
 import { Input } from "../ui/input";
 import {
@@ -25,6 +19,7 @@ export interface ElicitationSchemaProperty {
   description?: string;
   enum?: string[];
   enumNames?: string[];
+  oneOf?: { const: string; title: string }[];
   default?: unknown;
   minimum?: number;
   maximum?: number;
@@ -42,8 +37,8 @@ export interface ElicitationRequestView {
   url?: string;
 }
 
-export interface AcpElicitationDialogProps {
-  request: ElicitationRequestView | null;
+export interface AcpElicitationCardProps {
+  request: ElicitationRequestView;
   onReply: (
     requestId: string,
     action: "accept" | "decline" | "cancel",
@@ -51,16 +46,31 @@ export interface AcpElicitationDialogProps {
   ) => void;
 }
 
-export function AcpElicitationDialog({ request, onReply }: AcpElicitationDialogProps) {
-  const [values, setValues] = useState<Record<string, unknown>>({});
-
-  if (!request) return null;
-
+/** 在对话流中渲染 Elicitation 表单，不阻塞会话切换。 */
+export function AcpElicitationCard({ request, onReply }: AcpElicitationCardProps) {
   const properties = request.requestedSchema?.properties ?? {};
   const required = new Set(request.requestedSchema?.required ?? []);
   const isUrl = Boolean(request.url);
+  const [values, setValues] = useState<Record<string, unknown>>(() => {
+    const initial: Record<string, unknown> = {};
+    for (const [key, property] of Object.entries(properties)) {
+      if (property.default !== undefined) initial[key] = property.default;
+    }
+    return initial;
+  });
+  const [submitted, setSubmitted] = useState(false);
+
+  const missingRequired = isUrl
+    ? false
+    : Object.entries(properties).some(
+        ([key]) =>
+          required.has(key) &&
+          (values[key] === undefined || values[key] === "" || values[key] === null),
+      ) || [...required].some((key) => !(key in properties) && values[key] === undefined);
 
   const submit = () => {
+    setSubmitted(true);
+    if (missingRequired) return;
     const content: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(values)) {
       if (value !== "" && value !== undefined) content[key] = value;
@@ -69,53 +79,57 @@ export function AcpElicitationDialog({ request, onReply }: AcpElicitationDialogP
   };
 
   return (
-    <Dialog isOpen onOpenChange={(open) => !open && onReply(request.id, "cancel")}>
-      <DialogHeader>
-        <DialogTitle>Agent 需要补充信息</DialogTitle>
-        <DialogDescription className="whitespace-pre-wrap">{request.message}</DialogDescription>
-      </DialogHeader>
-
-      {isUrl ? (
-        <a
-          href={request.url}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-1 text-sm text-primary underline underline-offset-4"
-        >
-          打开授权页面
-          <ExternalLink className="size-3.5" />
-        </a>
-      ) : (
-        <div className="flex max-h-[45vh] flex-col gap-4 overflow-auto">
-          {Object.entries(properties).map(([key, property]) => (
-            <ElicitationField
-              key={key}
-              name={key}
-              property={property}
-              required={required.has(key)}
-              value={values[key]}
-              onChange={(value) =>
-                setValues((current) => ({ ...current, [key]: value }))
-              }
-            />
-          ))}
-        </div>
-      )}
-
-      <DialogFooter>
-        <Button variant="outline" onClick={() => onReply(request.id, "cancel")}>
+    <Card className="border-primary/30 bg-card" data-testid="acp-elicitation">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <MessageCircleQuestion className="size-4 text-primary" />
+          需要你的选择
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm whitespace-pre-wrap">{request.message}</p>
+        {isUrl ? (
+          <a
+            href={request.url}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1 text-sm text-primary underline underline-offset-4"
+          >
+            打开授权页面
+            <ExternalLink className="size-3.5" />
+          </a>
+        ) : (
+          <div className="flex max-h-[45vh] flex-col gap-4 overflow-auto">
+            {Object.entries(properties).map(([key, property]) => (
+              <ElicitationField
+                key={key}
+                name={key}
+                property={property}
+                required={required.has(key)}
+                value={values[key]}
+                invalid={submitted && required.has(key) && missingRequired}
+                onChange={(value) =>
+                  setValues((current) => ({ ...current, [key]: value }))
+                }
+              />
+            ))}
+          </div>
+        )}
+      </CardContent>
+      <CardFooter className="flex flex-wrap justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={() => onReply(request.id, "cancel")}>
           取消
         </Button>
-        <Button variant="outline" onClick={() => onReply(request.id, "decline")}>
+        <Button variant="outline" size="sm" onClick={() => onReply(request.id, "decline")}>
           拒绝
         </Button>
         {isUrl ? (
-          <Button onClick={() => onReply(request.id, "accept")}>我已完成</Button>
+          <Button size="sm" onClick={() => onReply(request.id, "accept")}>我已完成</Button>
         ) : (
-          <Button onClick={submit}>提交</Button>
+          <Button size="sm" onClick={submit}>提交</Button>
         )}
-      </DialogFooter>
-    </Dialog>
+      </CardFooter>
+    </Card>
   );
 }
 
@@ -124,31 +138,47 @@ function ElicitationField({
   property,
   required,
   value,
+  invalid,
   onChange,
 }: {
   name: string;
   property: ElicitationSchemaProperty;
   required: boolean;
   value: unknown;
+  invalid?: boolean;
   onChange: (value: unknown) => void;
 }) {
+  const id = useId();
   const label = (property.title || name) + (required ? " *" : "");
+  const choices = property.oneOf?.length
+    ? property.oneOf.map((item) => ({ value: item.const, label: item.title }))
+    : property.enum?.length
+      ? property.enum.map((option, index) => ({
+          value: option,
+          label: property.enumNames?.[index] || option,
+        }))
+      : [];
 
-  if (property.enum && property.enum.length > 0) {
+  if (choices.length > 0) {
     return (
       <Field>
-        <FieldLabel>{label}</FieldLabel>
+        <FieldLabel id={id + "-label"} htmlFor={id}>
+          {label}
+        </FieldLabel>
         <Select
           selectedKey={String(value ?? "")}
           onSelectionChange={(key) => onChange(String(key))}
+          aria-invalid={invalid}
+          aria-label={label}
+          placeholder="请选择"
         >
-          <SelectTrigger>
+          <SelectTrigger id={id} aria-labelledby={id + "-label"}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {property.enum.map((option, index) => (
-              <SelectItem key={option} id={option}>
-                {property.enumNames?.[index] || option}
+            {choices.map((choice) => (
+              <SelectItem key={choice.value} id={choice.value}>
+                {choice.label}
               </SelectItem>
             ))}
           </SelectContent>
@@ -176,11 +206,14 @@ function ElicitationField({
   if (property.type === "number" || property.type === "integer") {
     return (
       <Field>
-        <FieldLabel>{label}</FieldLabel>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
         <Input
+          id={id}
+          aria-label={label}
           type="number"
           min={property.minimum}
           max={property.maximum}
+          aria-invalid={invalid}
           value={value === undefined ? "" : String(value)}
           onChange={(event) =>
             onChange(event.target.value === "" ? "" : Number(event.target.value))
@@ -195,8 +228,11 @@ function ElicitationField({
 
   return (
     <Field>
-      <FieldLabel>{label}</FieldLabel>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Input
+        id={id}
+        aria-label={label}
+        aria-invalid={invalid}
         value={value === undefined ? "" : String(value)}
         onChange={(event) => onChange(event.target.value)}
       />
