@@ -1,0 +1,159 @@
+import type { SessionConfigOption, SessionModeState } from "@agentclientprotocol/sdk";
+
+export type SessionStatus = "OPEN" | "RUNNING" | "CLOSED" | "ERROR";
+
+export interface AgentServerConfig {
+  type: "registry" | "custom";
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  defaultMode?: string;
+  defaultModel?: string;
+  description?: string;
+  installHint?: string;
+  displayName?: string;
+}
+
+export interface AgentEntry {
+  name: string;
+  config: AgentServerConfig;
+}
+
+export interface AgentInfo {
+  name: string;
+  type: "registry" | "custom";
+  command: string;
+  args: string[];
+  available: boolean;
+  version?: string;
+  description?: string;
+  displayName?: string;
+  defaultMode?: string;
+  defaultModel?: string;
+  configured: boolean;
+  resolvedPath?: string;
+  env?: Record<string, string>;
+  installHint?: string;
+  presetId?: string;
+}
+
+export type SessionEventKind =
+  | "user"
+  | "agent_message"
+  | "agent_thought"
+  | "tool_call"
+  | "tool_call_update"
+  | "plan"
+  | "plan_update"
+  | "plan_removed"
+  | "current_mode"
+  | "current_model"
+  | "config_option"
+  | "available_commands"
+  | "notice"
+  | "usage"
+  | "done"
+  | "error";
+
+export interface SessionEvent {
+  id: string;
+  at: string;
+  seq: number;
+  kind: SessionEventKind;
+  text?: string;
+  /** Raw ACP update / tool call / plan payload, depending on kind. */
+  data?: unknown;
+  /** ACP message id, when the update carries one. */
+  messageId?: string;
+}
+
+export type SessionEventInput = Omit<SessionEvent, "id" | "at" | "seq">;
+
+export interface SessionState {
+  id: string;
+  name: string;
+  agentName: string;
+  cwd: string;
+  status: SessionStatus;
+  mode?: string;
+  model?: string;
+  modes?: SessionModeState;
+  configOptions?: SessionConfigOption[];
+  createdAt: string;
+  updatedAt: string;
+  events: SessionEvent[];
+  stopReason?: string;
+  lastError?: string;
+  archivedAt?: string;
+  pinned?: boolean;
+}
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+export interface PermissionRequest {
+  requestId: string;
+  sessionId: string;
+  toolCall: unknown;
+  options: PermissionOption[];
+}
+
+export interface ElicitationRequest {
+  requestId: string;
+  sessionId: string;
+  message: string;
+  mode: unknown;
+  requestedSchema?: unknown;
+  url?: string;
+}
+
+export interface WorkspaceSummary {
+  path: string;
+  name: string;
+  createdAt: string;
+  sessionCount: number;
+  archivedCount: number;
+  lastActiveAt?: string;
+  registered: boolean;
+}
+
+export interface AgentStats {
+  agentName: string;
+  sessions: number;
+  running: number;
+}
+
+export interface AuthMethodInfo {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface AgentStartResult {
+  name: string;
+  authMethods: string[];
+  authMethodDetails: AuthMethodInfo[];
+  authUrl: string | null;
+  running: boolean;
+}
+
+export interface NewSessionInput {
+  agentName: string;
+  cwd?: string;
+  name?: string;
+  mode?: string;
+  model?: string;
+}
+
+export interface AgentManagerOptions {
+  dataDir: string;
+  defaultCwd: string;
+  clientName?: string;
+  emit: (method: string, data: unknown) => void;
+  onRawUpdate?: (sessionId: string, update: unknown) => void;
+  seedDefaults?: string[];
+  log?: (level: "debug" | "info" | "warn" | "error", message: string) => void;
+}

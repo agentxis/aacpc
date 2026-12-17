@@ -1,0 +1,248 @@
+import type {
+  AuthMethod,
+  SessionConfigOption,
+  SessionModeState,
+  SessionUpdate,
+  ToolCallUpdate,
+} from "@agentclientprotocol/sdk";
+
+export interface AgentConfig {
+  id: string;
+  name: string;
+  description: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  cwd?: string;
+  installHint?: string;
+  presetId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WorkspaceSummary {
+  path: string;
+  name: string;
+  createdAt: string;
+  sessionCount: number;
+  archivedCount: number;
+  lastActiveAt?: string;
+  registered: boolean;
+}
+
+export interface AgentStatsView {
+  agentName: string;
+  sessions: number;
+  running: number;
+}
+
+export interface RegistryAgentView {
+  id: string;
+  name: string;
+  description: string;
+  command: string;
+  installHint: string;
+  version: string;
+  installed: boolean;
+  distribution?: { type: string; package?: string; url?: string };
+}
+
+export interface AgentView extends AgentConfig {
+  detected: boolean;
+  resolvedPath?: string;
+  type?: "registry" | "custom";
+  version?: string;
+  defaultMode?: string;
+  defaultModel?: string;
+}
+
+export interface AppConfig {
+  version: 1;
+  theme: "system" | "light" | "dark";
+  defaultCwd: string;
+  showThoughts: boolean;
+  showToolOutput: boolean;
+}
+
+export type SessionStatus =
+  | "starting"
+  | "idle"
+  | "prompting"
+  | "error"
+  | "closed";
+
+export interface SessionModeView {
+  currentModeId: string;
+  availableModes: { id: string; name: string; description?: string }[];
+}
+
+export interface SessionMeta {
+  id: string;
+  title: string;
+  agentId: string;
+  cwd: string;
+  createdAt: string;
+  updatedAt: string;
+  status: SessionStatus;
+  acpSessionId?: string;
+  modes?: SessionModeView;
+  configOptions?: SessionConfigOption[];
+  mode?: string;
+  model?: string;
+  archivedAt?: string;
+  pinned?: boolean;
+  error?: string;
+}
+
+export interface AuthMethodView {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface PendingPermission {
+  id: string;
+  sessionId: string;
+  toolCall: ToolCallUpdate;
+  options: { optionId: string; name: string; kind: string }[];
+  createdAt: string;
+}
+
+export type ServerEvent =
+  | {
+      type: "session.update";
+      sessionId: string;
+      seq: number;
+      at: string;
+      update: SessionUpdate;
+    }
+  | {
+      type: "user.prompt";
+      sessionId: string;
+      seq: number;
+      at: string;
+      promptId: string;
+      blocks: { type: "text"; text: string }[];
+    }
+  | {
+      type: "session.turn";
+      sessionId: string;
+      seq: number;
+      at: string;
+      phase: "start" | "end";
+      stopReason?: string;
+      error?: string;
+    }
+  | {
+      type: "session.meta";
+      sessionId: string;
+      seq: number;
+      at: string;
+      meta: SessionMeta;
+    }
+  | {
+      type: "permission.request";
+      sessionId: string;
+      seq: number;
+      at: string;
+      request: PendingPermission;
+    }
+  | {
+      type: "permission.resolved";
+      sessionId: string;
+      seq: number;
+      at: string;
+      requestId: string;
+      optionId: string | null;
+    }
+  | {
+      type: "session.auth";
+      sessionId: string;
+      seq: number;
+      at: string;
+      methods: AuthMethodView[];
+    }
+  | {
+      type: "session.error";
+      sessionId: string;
+      seq: number;
+      at: string;
+      message: string;
+      detail?: string;
+    }
+  | {
+      type: "terminal.output";
+      sessionId: string;
+      seq: number;
+      at: string;
+      terminalId: string;
+      chunk: string;
+      truncated: boolean;
+    }
+  | {
+      type: "elicitation.request";
+      sessionId: string;
+      seq: number;
+      at: string;
+      request: {
+        id: string;
+        sessionId: string;
+        message: string;
+        mode: unknown;
+        requestedSchema?: unknown;
+        url?: string;
+      };
+    }
+  | {
+      type: "elicitation.resolved";
+      sessionId: string;
+      seq: number;
+      at: string;
+      requestId: string;
+      action: "accept" | "decline" | "cancel";
+    }
+  | {
+      type: "agent.log";
+      sessionId: string;
+      seq: number;
+      at: string;
+      stream: "stdout" | "stderr";
+      line: string;
+    };
+
+type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
+export type ServerEventInput = DistributiveOmit<ServerEvent, "seq" | "at">;
+
+export interface BootstrapResponse {
+  version: string;
+  config: AppConfig;
+  agents: AgentView[];
+  sessions: SessionMeta[];
+  dataDir: string;
+}
+
+export interface CreateSessionRequest {
+  agentId: string;
+  cwd?: string;
+  title?: string;
+}
+
+export interface PromptRequest {
+  blocks: { type: "text"; text: string }[];
+}
+
+export interface PermissionAnswer {
+  optionId: string | null;
+}
+
+export interface TestAgentResult {
+  ok: boolean;
+  name?: string;
+  version?: string;
+  protocolVersion?: number;
+  authMethods?: AuthMethodView[];
+  error?: string;
+}
+
+export type AuthMethodLike = Pick<AuthMethod, "id" | "name" | "description">;
+export type SessionModeStateLike = SessionModeState;

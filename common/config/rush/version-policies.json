@@ -1,0 +1,8 @@
+[
+  {
+    "definitionName": "lockStepVersion",
+    "policyName": "aacpc",
+    "version": "0.1.0",
+    "nextBump": "minor"
+  }
+]
