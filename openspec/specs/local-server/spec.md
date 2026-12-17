@@ -1,0 +1,103 @@
+# local-server Specification
+
+## Purpose
+AACPC CLI 启动一个仅服务本机浏览器和本地客户端的 HTTP/WebSocket 服务，对外提供 REST API、实时事件流与静态 Web 应用，并通过每次启动生成的访问令牌保护非健康检查请求。本能力定义 CLI 启动参数、本地认证边界、核心 API 和静态资源回退的行为。
+
+## Requirements
+
+### Requirement: CLI 启动参数与生命周期
+
+AACPC CLI SHALL 支持 --port（默认 7317，0 表示随机端口）、--host（默认 127.0.0.1）、--data-dir、--token、--no-open、--verbose、--version 与 --help。传入非法端口时 CLI SHALL 以非零状态退出并输出错误；启动后 SHALL 打印包含访问 token 的本地 URL 与数据目录。除非指定 --no-open、设置 AACPC_NO_OPEN 或 NODE_ENV 为 test，CLI SHALL 尝试打开默认浏览器。收到 SIGINT 或 SIGTERM 时 CLI SHALL 优雅关闭服务并退出。
+
+#### Scenario: 查看版本与帮助
+
+- **WHEN** 用户运行 aacpc --version 或 aacpc --help
+- **THEN** CLI 输出对应版本或帮助文本并以成功状态退出
+
+#### Scenario: 默认监听地址
+
+- **WHEN** 用户不带参数启动 aacpc
+- **THEN** 服务监听 127.0.0.1 的 7317 端口
+- **AND** 终端输出的本地 URL 包含访问 token
+
+#### Scenario: 随机端口
+
+- **WHEN** 用户传入 --port 0
+- **THEN** 系统选择当前可用的随机端口并在启动后输出实际端口
+
+#### Scenario: 禁止自动打开浏览器
+
+- **WHEN** 用户传入 --no-open 或设置 AACPC_NO_OPEN
+- **THEN** CLI 不尝试打开浏览器且服务仍正常启动
+
+#### Scenario: 优雅关闭
+
+- **WHEN** 进程收到 SIGINT 或 SIGTERM
+- **THEN** 系统关闭服务、清理子进程并退出
+
+### Requirement: 本地认证与 WebSocket 校验
+
+AACPC SHALL 默认只监听 loopback 地址；当用户显式指定其他 host 时按该地址监听。除 /api/health 外，所有 /api/ 请求 SHALL 要求 X-AACPC-Token 请求头与本次启动 token 一致，否则返回 401。WebSocket 连接 /ws SHALL 要求查询参数 token 一致，并在请求带有 Origin 头时要求 Origin 的 host 与 Host 头一致；校验失败 SHALL 以 1008 关闭连接。
+
+#### Scenario: 健康检查无需令牌
+
+- **WHEN** 未携带访问令牌请求 /api/health
+- **THEN** 服务返回成功响应
+
+#### Scenario: API 缺少或使用错误令牌
+
+- **WHEN** 请求 /api/bootstrap 时没有访问令牌或令牌不匹配
+- **THEN** 服务返回 401
+
+#### Scenario: WebSocket 认证成功
+
+- **WHEN** 客户端使用正确 token 连接 /ws 且 Origin 与 Host 相同
+- **THEN** 服务建立 WebSocket 连接并发送 hello 事件
+
+#### Scenario: WebSocket Origin 不匹配
+
+- **WHEN** 客户端连接 /ws 时 Origin 的 host 与 Host 不同
+- **THEN** 服务以状态码 1008 关闭连接
+
+### Requirement: REST API 与会话事件回放
+
+AACPC 服务 SHALL 提供 bootstrap、config、agents、sessions、workspaces、stats 与文件目录查询等 REST 接口，其中 /api/bootstrap SHALL 返回版本、配置、agent 列表、会话列表与数据目录。会话事件接口 GET /api/sessions/:id/events?since=<seq> SHALL 只返回 seq 大于指定值的事件；since 不是数字时 SHALL 返回 400，会话不存在时 SHALL 返回空数组。写入类接口对不合法输入 SHALL 返回 400，对不存在的会话或 agent 相关资源 SHALL 返回 404 或明确的错误结果。
+
+#### Scenario: 获取启动数据
+
+- **WHEN** 已认证客户端请求 /api/bootstrap
+- **THEN** 响应包含 version、config、agents、sessions 与 dataDir
+
+#### Scenario: 增量回放事件
+
+- **WHEN** 客户端请求 /api/sessions/:id/events?since=10
+- **THEN** 响应只包含 seq 大于 10 的事件
+
+#### Scenario: 非法 since
+
+- **WHEN** 客户端请求 /api/sessions/:id/events?since=abc
+- **THEN** 服务返回 400
+
+#### Scenario: 不存在的会话事件
+
+- **WHEN** 客户端请求不存在会话的事件列表
+- **THEN** 服务返回空数组而不是 404
+
+### Requirement: 静态资源与 SPA 回退
+
+AACPC 服务 SHALL 在根路径提供构建后的 Web 静态资源。对不是 /api/ 且不是 /ws 的 GET 请求，服务 SHALL 优先返回对应静态文件，找不到时回退到 index.html 以支持前端路由。对未知 /api/ 或 /ws 路径，服务 SHALL 返回 JSON 格式的 404；Web 资源尚未构建时，非 API 的 GET 请求 SHALL 返回 404 并说明需要先构建 Web 应用。
+
+#### Scenario: 前端路由回退
+
+- **WHEN** 浏览器直接访问 /settings 等前端路由
+- **THEN** 服务返回 index.html
+
+#### Scenario: 未知 API 路径
+
+- **WHEN** 客户端请求不存在的 /api/ 路径
+- **THEN** 服务返回 404 且响应体为 JSON
+
+#### Scenario: Web 尚未构建
+
+- **WHEN** 构建产物不存在且浏览器请求非 API 页面
+- **THEN** 服务返回 404 并提示先运行构建命令

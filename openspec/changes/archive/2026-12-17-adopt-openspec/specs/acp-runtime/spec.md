@@ -1,0 +1,153 @@
+## Purpose
+
+AACPC 把本机 ACP agent 作为子进程启动，通过 ACP v1 的 stdio JSON-RPC 与会话交互，并把协议更新、权限、Elicitation、文件与终端能力接入客户端。本能力定义这些交互中外部可观察的行为和失败语义。
+
+## ADDED Requirements
+
+### Requirement: ACP v1 初始化与能力声明
+
+AACPC SHALL 以 stdio JSON-RPC 启动配置的 agent，并在初始化时声明 ACP 协议版本 1。若 agent 返回的协议版本不是 1，系统 SHALL 关闭该连接并报告启动失败。客户端 SHALL 仅声明已经实现的 ACP 能力，包括文件读写、终端、计划、会话配置/通知与 Elicitation 的 form 与 url 模式。
+
+#### Scenario: 正常初始化
+
+- **WHEN** 配置的 agent 命令可执行且以协议版本 1 完成 initialize
+- **THEN** 系统建立连接并记录其 authMethods
+- **AND** 用户可以基于该连接创建会话
+
+#### Scenario: 协议版本不兼容
+
+- **WHEN** agent 在 initialize 响应中返回非 1 的协议版本
+- **THEN** 系统关闭该 agent 连接并返回启动失败
+
+#### Scenario: 客户端能力声明
+
+- **WHEN** 客户端向 agent 发送 initialize 请求
+- **THEN** clientCapabilities 中的 fs、terminal、plan、session 与 elicitation 字段与已实现能力一致
+- **AND** 未实现的能力不会被声明
+
+### Requirement: Agent 进程与会话生命周期
+
+AACPC SHALL 为每个已配置的 agent 至多维护一个活的 ACP 连接；同一 agent 的多个会话 SHALL 复用该连接。新建会话 SHALL 把用户选择的 cwd 传给 session/new。系统 SHALL 拒绝空消息，并 SHALL NOT 在状态为 RUNNING 的会话上接受新的 prompt。取消运行中的 prompt SHALL 发送 session/cancel 且不终止 agent 进程。关闭会话 SHALL 释放对应 ACP 会话。agent 进程退出时，其名下所有未关闭会话 SHALL 变为 CLOSED 并记录退出原因。
+
+#### Scenario: 新建会话使用工作目录
+
+- **WHEN** 用户以有效目录 cwd 为某个已配置 agent 创建会话
+- **THEN** 系统向该 agent 发送 session/new 并传入 cwd
+- **AND** 会话以 OPEN 状态保存到本地存储
+
+#### Scenario: 拒绝空消息
+
+- **WHEN** 用户发送空或仅空白的 prompt
+- **THEN** 系统返回错误且不向 agent 发送 prompt
+
+#### Scenario: 运行中不接受新 prompt
+
+- **WHEN** 某会话正在处理 prompt 且再次收到 prompt
+- **THEN** 系统返回错误且不发送第二个 prompt
+
+#### Scenario: 取消不结束进程
+
+- **WHEN** 用户在会话运行中点击取消
+- **THEN** 系统发送 session/cancel
+- **AND** agent 进程保持运行
+
+#### Scenario: agent 意外退出
+
+- **WHEN** 某个 agent 的子进程退出
+- **THEN** 该 agent 名下所有未关闭会话变为 CLOSED 并带有退出原因
+
+### Requirement: 会话恢复
+
+AACPC SHALL 在用户对 CLOSED 会话继续发送消息或显式重开时，先通过 session/load 恢复 ACP 会话及其 configOptions。若 agent 不支持 session/load 或加载失败，系统 SHALL 将会话置为 ERROR 并返回可理解的错误，且 SHALL NOT 静默覆盖本地历史。
+
+#### Scenario: 支持会话加载
+
+- **WHEN** 会话处于 CLOSED 且其 agent 支持 session/load
+- **THEN** 用户在会话中发送消息时系统先加载旧 ACP 会话并更新 configOptions
+- **AND** 消息随后被发送给 agent
+
+#### Scenario: 不支持会话加载
+
+- **WHEN** 用户尝试恢复 CLOSED 会话但其 agent 不支持 session/load
+- **THEN** 系统将会话状态置为 ERROR 并提示新建会话
+- **AND** 本地历史事件仍然保留
+
+#### Scenario: 显式重开
+
+- **WHEN** 用户对 CLOSED 会话执行重开且 agent 支持 session/load
+- **THEN** 会话恢复为 OPEN 且清空上一次错误
+
+### Requirement: 权限请求与 Elicitation
+
+AACPC SHALL NOT 自动批准任何 ACP 权限请求。系统 SHALL 将每次权限请求作为独立请求呈现，并以用户选中的 optionId 或 cancelled 结果回应 agent。权限请求在 5 分钟内没有被回应时，系统 SHALL 自动取消该请求。Agent 发起的 Elicitation SHALL 支持 accept、decline 与 cancel；在 5 分钟内没有被回应时，系统 SHALL 按 cancel 处理。
+
+#### Scenario: 用户批准权限请求
+
+- **WHEN** agent 请求权限且用户选择某个 option
+- **THEN** 系统向 agent 返回 selected 结果和该 optionId
+
+#### Scenario: 权限请求超时
+
+- **WHEN** 权限请求在 5 分钟内没有收到用户回应
+- **THEN** 系统以 cancelled 结果完成该请求
+- **AND** 该请求不再出现在待处理列表中
+
+#### Scenario: 用户取消权限请求
+
+- **WHEN** 用户没有选择任何 option 并取消权限请求
+- **THEN** 系统向 agent 返回 cancelled 结果
+
+#### Scenario: Elicitation 超时
+
+- **WHEN** Elicitation 请求在 5 分钟内没有收到用户回应
+- **THEN** 系统以 cancel 动作完成该请求
+
+### Requirement: 文件与终端辅助
+
+AACPC SHALL 实现 ACP 文件读写：读取 SHALL 支持可选的行号与行数范围，写入 SHALL 在父目录不存在时创建目录。终端创建 SHALL 应用请求中的环境变量；终端输出 SHALL 限制在配置的输出字节上限内，超出时保留较新的输出并标记 truncated；终止与释放终端 SHALL 终止其子进程树。agent 连接关闭、进程退出或服务关闭时，相关终端进程 SHALL 被清理。
+
+#### Scenario: 读取指定行范围
+
+- **WHEN** agent 请求读取文件并传入 line 与 limit
+- **THEN** 系统只返回对应行范围的内容
+
+#### Scenario: 写入时创建父目录
+
+- **WHEN** agent 请求写入的路径所在目录不存在
+- **THEN** 系统创建父目录并写入文件内容
+
+#### Scenario: 终端输出超过上限
+
+- **WHEN** 终端输出超过配置的字节上限
+- **THEN** 系统只保留较新的输出并将 truncated 标记为 true
+
+#### Scenario: 终止终端
+
+- **WHEN** agent 请求终止或释放终端
+- **THEN** 系统终止该终端的子进程树
+
+### Requirement: 会话更新归一化
+
+AACPC SHALL 将 agent 发来的 session/update 归一化到会话时间线：同一 messageId 的 agent 消息与思考分片 SHALL 合并，tool_call_update SHALL 按 toolCallId 合并到已有工具调用，计划更新 SHALL 按 planId 维护。无法识别的更新类型 SHALL 被忽略。用户输入 SHALL 以本地 user.prompt 记录，系统 SHALL 忽略 agent 回显的 user_message_chunk。
+
+#### Scenario: 流式消息分片合并
+
+- **WHEN** 同一 messageId 的 agent_message_chunk 分多次到达
+- **THEN** 时间线中该消息只出现一次并累积文本
+- **AND** 后续分片追加到同一条目
+
+#### Scenario: 工具调用更新合并
+
+- **WHEN** 先收到 tool_call 再收到同一 toolCallId 的 tool_call_update
+- **THEN** 时间线更新既有工具调用而不新增独立条目
+
+#### Scenario: 忽略未知更新
+
+- **WHEN** agent 发送时间线未识别的 sessionUpdate 类型
+- **THEN** 系统忽略该更新且不报错
+
+#### Scenario: 不重复显示用户消息
+
+- **WHEN** agent 回显 user_message_chunk
+- **THEN** 时间线不新增用户消息
+- **AND** 用户消息仍以本地 user.prompt 显示一次

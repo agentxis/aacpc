@@ -31,3 +31,9 @@ cd packages/components && rushx typecheck
 - 仓库唯一事实源是 GitHub `agentxis/aacpc`；开发分支、PR、CI 与 npm 发布都在 GitHub 完成，见 `docs/repository.md`。
 - 所有检查集中在 `scripts/ci.sh`，GitHub 流水线调用它。
 - 所有改动完成构建/类型检查后再提交；提交前确认 `rush build --to aacpc` 通过。
+
+## OpenSpec
+
+- 行为或接口变更先写 OpenSpec change：`openspec new change <name>`，按 `proposal → specs → design → tasks` 补齐产物，用 `openspec status --change <name>` 查看缺失项，`openspec validate <name> --strict` 验证。
+- 实现并验证后用 `openspec archive <name> -y` 归档；主规格位于 `openspec/specs/`，不要手改已归档 change 的历史规格。
+- OpenSpec 共享技能生成在 `.agents/skills/openspec-*`；当前能力基线见 `openspec/specs/`。
