@@ -65,6 +65,14 @@ jobs:
             "./${{ matrix.asset }}" --version
           fi
 
+      - name: Verify macOS code signature
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cd packages/aacpc
+          codesign --verify --verbose=2 "${{ matrix.asset }}"
+          codesign -dv --verbose=4 "${{ matrix.asset }}" 2>&1 | grep -q "Signature=adhoc"
+
       - name: Upload binary
         uses: actions/upload-artifact@v4
         with:
