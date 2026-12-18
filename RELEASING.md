@@ -54,17 +54,14 @@ cd ../..
 node common/scripts/install-run-rush.js update
 ```
 
-Commit the version bump. Use a tag that matches the release, for example:
+Commit the version bump. The workflow reads the version from each `package.json`; it does not create commits for you.
+When publishing `aacpc` for real (not a dry run), it also creates the matching `aacpc-v<version>` tag if needed and
+dispatches the **Build binaries** workflow, so standalone binaries are released with the npm package. Do not push the
+tag manually ahead of the release.
 
-```bash
-git tag -a aacpc-v0.1.1 -m "aacpc 0.1.1"
-git push --tags
-```
-
-The workflow reads the version from each `package.json`; it does not create tags or commits for you. After a real
-publish of `aacpc`, the workflow installs `aacpc@<version>` into a temporary prefix and runs `aacpc --version` as a
-smoke test. npm can take several minutes to make a freshly published version installable, so the smoke test retries
-for up to 10 minutes before failing.
+After a real publish of `aacpc`, the workflow installs `aacpc@<version>` into a temporary prefix and runs
+`aacpc --version` as a smoke test. npm can take several minutes to make a freshly published version installable, so
+the smoke test retries for up to 10 minutes before failing.
 
 ## 3. Run the workflow
 
@@ -84,6 +81,8 @@ The workflow:
 3. builds `@aacpc/core`, `@aacpc/components` and `aacpc`
 4. runs typecheck, lint and tests
 5. publishes the selected package(s) with `--access public --provenance`
+6. for a real `aacpc` publish, creates the `aacpc-v<version>` tag if needed and dispatches the **Build binaries**
+   workflow
 
 For the first release, run with `dry_run: true`, inspect the tarball, then run again with `dry_run: false`.
 
@@ -143,6 +142,9 @@ The **Build binaries** workflow (`.github/workflows/binary.yml`) builds standalo
 dispatch and uploads assets named `aacpc-<os>-<arch>` (`.exe` on Windows) to the GitHub Release.
 macOS binaries are ad-hoc signed with `codesign --force --sign -` after `--build-sea`; the workflow verifies
 the signature because unsigned arm64 binaries are killed by the kernel on Apple Silicon.
+
+The **Release to npm** workflow dispatches this workflow on the `aacpc-v<version>` tag after publishing `aacpc`.
+For manual recovery or backfill, tag the released commit and push the tag:
 
 ```bash
 git tag -a aacpc-v0.1.2 -m "aacpc 0.1.2 binaries"
