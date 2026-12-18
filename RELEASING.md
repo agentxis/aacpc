@@ -63,7 +63,8 @@ git push --tags
 
 The workflow reads the version from each `package.json`; it does not create tags or commits for you. After a real
 publish of `aacpc`, the workflow installs `aacpc@<version>` into a temporary prefix and runs `aacpc --version` as a
-smoke test.
+smoke test. npm can take several minutes to make a freshly published version installable, so the smoke test retries
+for up to 10 minutes before failing.
 
 ## 3. Run the workflow
 

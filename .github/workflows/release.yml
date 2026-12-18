@@ -88,16 +88,19 @@ jobs:
           VERSION=$(node -p "require('./packages/aacpc/package.json').version")
           PREFIX="$RUNNER_TEMP/aacpc-smoke"
           cd "$RUNNER_TEMP"
-          for attempt in 1 2 3 4 5 6; do
-            rm -rf "$PREFIX"
+          # npm can take several minutes to make a freshly published version installable.
+          MAX_ATTEMPTS=20
+          RETRY_DELAY=30
+          for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
+            rm -rf "$PREFIX" "$RUNNER_TEMP/npm-cache"
             if npm install -g "aacpc@$VERSION" --prefix "$PREFIX" --cache "$RUNNER_TEMP/npm-cache" --prefer-online --no-audit --no-fund; then
               break
             fi
-            if [ "$attempt" = "6" ]; then
-              echo "aacpc@$VERSION is still not resolvable from npm" >&2
+            if [ "$attempt" -eq "$MAX_ATTEMPTS" ]; then
+              echo "aacpc@$VERSION is still not installable from npm after $MAX_ATTEMPTS attempts" >&2
               exit 1
             fi
-            echo "npm registry has not caught up yet; retrying in 15s"
-            sleep 15
+            echo "npm registry has not caught up yet (attempt $attempt/$MAX_ATTEMPTS); retrying in ${RETRY_DELAY}s"
+            sleep "$RETRY_DELAY"
           done
           "$PREFIX/bin/aacpc" --version
