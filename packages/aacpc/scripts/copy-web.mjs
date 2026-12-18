@@ -8,7 +8,7 @@ const webDist = resolve(packageDir, "../web/dist");
 const target = resolve(packageDir, "dist/web");
 
 if (!existsSync(resolve(webDist, "index.html"))) {
-  const result = spawnSync("npm", ["--prefix", resolve(packageDir, "../web"), "run", "build"], {
+  const result = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["--prefix", resolve(packageDir, "../web"), "run", "build"], {
     stdio: "inherit",
   });
   if (result.status !== 0) process.exit(result.status ?? 1);
