@@ -72,6 +72,10 @@ if (buildResult.status !== 0) {
 chmodSync(binaryPath, 0o755);
 rmSync(bundlePath, { force: true });
 rmSync(seaConfigPath, { force: true });
+// --build-sea 会复制 Node 并注入 SEA blob，破坏原有签名；macOS 必须重新 ad-hoc 签名
+if (process.platform === "darwin") {
+  run("codesign", ["--force", "--sign", "-", binaryPath]);
+}
 if (process.env.AACPC_BINARY_COPY) {
   cpSync(binaryPath, process.env.AACPC_BINARY_COPY);
   console.log("Copied binary to " + process.env.AACPC_BINARY_COPY);

@@ -140,6 +140,8 @@ Only publish from a clean, reviewed commit on `main`.
 The **Build binaries** workflow (`.github/workflows/binary.yml`) builds standalone executables with Node's
 `--build-sea` support for Linux x64/arm64, macOS arm64/x64 and Windows x64. It runs on `aacpc-v*` tags or manual
 dispatch and uploads assets named `aacpc-<os>-<arch>` (`.exe` on Windows) to the GitHub Release.
+macOS binaries are ad-hoc signed with `codesign --force --sign -` after `--build-sea`; the workflow verifies
+the signature because unsigned arm64 binaries are killed by the kernel on Apple Silicon.
 
 ```bash
 git tag -a aacpc-v0.1.2 -m "aacpc 0.1.2 binaries"
