@@ -6,10 +6,11 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-18
+
 ### Added
 
 - Bilingual official website (`site/`) with a zh/en language switch driven by `?lang=`, localStorage, and browser language.
-
 - Official website at [aacpc.agentxis.com](https://aacpc.agentxis.com) (`site/`), linked from GitHub and npm package metadata.
 - npm install instructions (`npm i -g aacpc` / `npx aacpc`) and a standalone binary install path (`install.sh` +
   GitHub Releases built with Node SEA).
