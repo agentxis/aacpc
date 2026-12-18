@@ -22,7 +22,8 @@ on:
         default: false
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
   id-token: write
 
 concurrency:
@@ -104,3 +105,19 @@ jobs:
             sleep "$RETRY_DELAY"
           done
           "$PREFIX/bin/aacpc" --version
+
+      - name: Tag release and trigger binary build
+        if: ${{ (inputs.package == 'aacpc' || inputs.package == 'all') && inputs.dry_run == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./packages/aacpc/package.json').version")
+          RELEASE_TAG="aacpc-v$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Tag $RELEASE_TAG already exists"
+          else
+            git tag "$RELEASE_TAG"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
+          # Tags pushed with GITHUB_TOKEN do not trigger other workflows; dispatch explicitly.
+          gh workflow run binary.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
