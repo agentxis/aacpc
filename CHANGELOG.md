@@ -6,6 +6,10 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Pages deployment workflow for `site/`, keeping the custom domain `aacpc.agentxis.com`.
+
 ## [0.1.2] - 2026-12-18
 
 ### Added
