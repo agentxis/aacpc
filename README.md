@@ -41,6 +41,7 @@ ACP makes agents portable across editors. AACPC gives that protocol a standalone
 - Workspaces: group sessions by directory, favorite, archive, rename, search, and filter.
 - Model / reasoning-effort / mode selectors driven by ACP `configOptions`.
 - Default agent, default model, and default permission policy configured in Settings.
+- Simplified Chinese and English UI with a language preference in Settings (`auto` follows the browser).
 - Clear session actions: **close**, **archive**, and **delete** have distinct, documented meanings (see
   [docs/sessions.md](docs/sessions.md)).
 - Local config, agent env, session history, and logs under `~/.aacpc` (override with `AACPC_HOME`).
@@ -124,7 +125,7 @@ Data layout:
 
 ```text
 ~/.aacpc/
-├── config.json     # theme, default cwd/agent/model/permission, UI preferences
+├── config.json     # language, theme, default cwd/agent/model/permission, UI preferences
 ├── agents.json     # agent commands, args, env and defaults
 ├── sessions.json   # session metadata and event history
 ├── workspaces.json # registered workspaces
@@ -134,9 +135,16 @@ Data layout:
 The first run seeds **OpenCode** as the only default agent. More agents can be added from the **Agent registry** in
 the UI; AACPC never installs binaries automatically.
 
+### Language
+
+The AACPC web UI supports Simplified Chinese and English. Open **Settings → Appearance** and choose
+**Language**: `auto` (default, follows the browser), `zh`, or `en`. The choice is stored in `config.json` and applies
+without reloading the page. Text provided by agents (session titles, tool names, permission option labels, replies)
+is shown as-is.
+
 ### Defaults
 
-Open **Settings → 默认 Agent、模型与权限** to configure:
+Open **Settings → Default agent, model, and permissions** to configure:
 
 - `defaultAgentId` — preselected agent for new sessions.
 - `defaultModel` — global default model; used when a new session does not specify one (takes precedence over an

@@ -170,3 +170,24 @@ test("设置页保存默认 Agent、模型与权限", async ({ page }) => {
   await page.getByRole("button", { name: "保存设置" }).click();
   await expect(page.getByText("设置已保存").first()).toBeVisible();
 });
+
+test("设置页切换界面语言为英文并持久化", async ({ page }) => {
+  await page.goto(url);
+  await page.getByRole("link", { name: "设置" }).click();
+  await page.getByRole("button", { name: "语言" }).click();
+  await page.getByRole("option", { name: "English" }).click();
+  await page.getByRole("button", { name: "保存设置" }).click();
+  await expect(page.getByText("设置已保存").first()).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "About" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Language" }).click();
+  await page.getByRole("option", { name: "Follow browser" }).click();
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved").first()).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+  await expect(page.getByRole("heading", { name: "设置" })).toBeVisible();
+});

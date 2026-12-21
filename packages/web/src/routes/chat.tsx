@@ -26,6 +26,7 @@ import {
   AcpComposer,
   AcpCwdPicker,
   AcpSessionConfig,
+  useI18n,
 } from "@aacpc/components";
 import { Alert, AlertDescription, AlertTitle } from "@aacpc/components/ui/alert";
 import { Badge } from "@aacpc/components/ui/badge";
@@ -73,6 +74,7 @@ export function ChatPage() {
 }
 
 function NewSessionView() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const bootstrap = useQuery({ queryKey: ["bootstrap"], queryFn: api.bootstrap });
@@ -117,7 +119,7 @@ function NewSessionView() {
   if (bootstrap.isLoading) {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Spinner /> 读取配置…
+        <Spinner /> {t("chat.configLoading")}
       </div>
     );
   }
@@ -128,11 +130,9 @@ function NewSessionView() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <MessageSquarePlus data-icon="inline-start" />
-            新建会话
+            {t("chat.newSessionTitle")}
           </CardTitle>
-          <CardDescription>
-            选择一个 Agent 与工作目录。AACPC 会启动该 agent 的本地子进程，通过 stdio 通信。
-          </CardDescription>
+          <CardDescription>{t("chat.newSessionDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           <div className="flex flex-col gap-2">
@@ -150,36 +150,34 @@ function NewSessionView() {
                 {agents.map((agent) => (
                   <SelectItem key={agent.id} id={agent.id}>
                     {agent.name}
-                    {agent.detected ? "" : "（未检测到）"}
+                    {agent.detected ? "" : t("chat.notDetected")}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             {agents.length === 0 ? (
               <Alert variant="destructive">
-                <AlertTitle>还没有 agent</AlertTitle>
-                <AlertDescription>
-                  请先到「Agents」页添加一个可用的 ACP agent。
-                </AlertDescription>
+                <AlertTitle>{t("chat.noAgentsTitle")}</AlertTitle>
+                <AlertDescription>{t("chat.noAgentsDescription")}</AlertDescription>
               </Alert>
             ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium" htmlFor="session-title">
-              会话名称
+              {t("chat.sessionName")}
             </label>
             <Input
               id="session-title"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder="留空自动生成"
+              placeholder={t("chat.sessionNamePlaceholder")}
             />
           </div>
 
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium" htmlFor="cwd">
-              工作目录
+              {t("chat.workingDirectory")}
             </label>
             <div className="flex gap-2">
               <Input
@@ -190,7 +188,7 @@ function NewSessionView() {
               />
               <Button variant="outline" onClick={() => setPickerOpen(true)}>
                 <FolderOpen data-icon="inline-start" />
-                浏览
+                {t("common.browse")}
               </Button>
             </div>
           </div>
@@ -202,17 +200,17 @@ function NewSessionView() {
             {create.isPending ? (
               <>
                 <Loader2 data-icon="inline-start" className="animate-spin" />
-                正在启动 agent…
+                {t("chat.startingAgent")}
               </>
             ) : (
               <>
                 <Plus data-icon="inline-start" />
-                创建会话
+                {t("chat.createSession")}
               </>
             )}
           </Button>
           <Button variant="outline" onClick={() => setImportOpen(true)}>
-            导入 agent 已有会话
+            {t("chat.importExisting")}
           </Button>
         </CardContent>
       </Card>
@@ -235,6 +233,7 @@ function NewSessionView() {
 }
 
 function SessionView({ sessionId }: { sessionId: string }) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
@@ -280,7 +279,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
     mutationFn: (methodId: string) => api.authenticate(sessionId, methodId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
-      toast.success("认证完成");
+      toast.success(t("chat.toastAuthenticated"));
     },
     onError: (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
   });
@@ -321,14 +320,14 @@ function SessionView({ sessionId }: { sessionId: string }) {
       void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
       void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       if (input.kind === "archive") {
-        toast.success("已归档");
+        toast.success(t("shell.archived"));
         navigate({ to: "/" });
       } else if (input.kind === "close") {
-        toast.success("已关闭会话，历史记录与 agent 会话仍保留");
+        toast.success(t("chat.toastClosed"));
       } else if (input.kind === "pin") {
-        toast.success(next.pinned ? "已置顶" : "已取消置顶");
+        toast.success(next.pinned ? t("chat.toastPinned") : t("chat.toastUnpinned"));
       } else if (input.kind === "reopen") {
-        toast.success("已恢复 agent 会话");
+        toast.success(t("chat.toastReopened"));
       }
     },
     onError: (error: unknown) =>
@@ -370,7 +369,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
           <div className="flex items-center gap-2">
             <h1 className="truncate font-heading text-sm font-semibold">{meta.title}</h1>
             <Badge variant={meta.status === "error" ? "destructive" : "secondary"}>
-              {statusText(meta.status)}
+              {t(statusKey(meta.status))}
             </Badge>
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -415,10 +414,10 @@ function SessionView({ sessionId }: { sessionId: string }) {
         ) : null}
 
         {meta.pinned ? <Pin className="size-3.5 text-primary" /> : null}
-        {meta.archivedAt ? <Badge variant="outline">已归档</Badge> : null}
+        {meta.archivedAt ? <Badge variant="outline">{t("shell.archived")}</Badge> : null}
 
         <DropdownMenuTrigger>
-          <Button size="icon-sm" variant="ghost" aria-label="会话操作">
+          <Button size="icon-sm" variant="ghost" aria-label={t("chat.sessionActions")}>
             <MoreHorizontal />
           </Button>
           <DropdownMenu>
@@ -429,7 +428,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
               }}
             >
               <Pencil />
-              重命名
+              {t("shell.rename")}
             </DropdownMenuItem>
             <DropdownMenuItem
               onAction={() =>
@@ -437,39 +436,39 @@ function SessionView({ sessionId }: { sessionId: string }) {
               }
             >
               {meta.pinned ? <PinOff /> : <Pin />}
-              {meta.pinned ? "取消置顶" : "置顶"}
+              {meta.pinned ? t("chat.unpin") : t("chat.pin")}
             </DropdownMenuItem>
             {meta.status === "closed" ? (
               <DropdownMenuItem onAction={() => action.mutate({ kind: "reopen" })}>
                 <RotateCcw />
-                恢复会话
+                {t("chat.reopen")}
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onAction={() => action.mutate({ kind: "close" })}>
                 <XCircle />
-                关闭会话
+                {t("chat.closeSession")}
               </DropdownMenuItem>
             )}
             {meta.archivedAt ? (
               <DropdownMenuItem onAction={() => action.mutate({ kind: "unarchive" })}>
                 <ArchiveRestore />
-                取消归档
+                {t("chat.unarchive")}
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onAction={() => setArchiveOpen(true)}>
                 <Archive />
-                归档（隐藏）
+                {t("chat.archiveHide")}
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem onAction={() => setHelpOpen(true)}>
               <Info />
-              会话操作说明
+              {t("chat.sessionHelp")}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onAction={() => setDeleteOpen(true)}>
               <Trash2 />
-              删除会话（永久）
+              {t("chat.deletePermanent")}
             </DropdownMenuItem>
           </DropdownMenu>
         </DropdownMenuTrigger>
@@ -478,7 +477,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
       {stream.error ? (
         <div className="px-4 pt-3">
           <Alert variant="destructive">
-            <AlertTitle>会话异常</AlertTitle>
+            <AlertTitle>{t("chat.sessionErrorTitle")}</AlertTitle>
             <AlertDescription>{stream.error}</AlertDescription>
           </Alert>
         </div>
@@ -490,9 +489,9 @@ function SessionView({ sessionId }: { sessionId: string }) {
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-sm">
                 <ShieldCheck data-icon="inline-start" />
-                需要认证
+                {t("common.authRequired")}
               </CardTitle>
-              <CardDescription>该 agent 要求先登录，认证后再新建会话。</CardDescription>
+              <CardDescription>{t("chat.authDescription")}</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               {stream.authMethods.map((method) => (
@@ -513,7 +512,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
       <div className="min-h-0 flex-1">
         {!stream.loaded ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Spinner /> 载入会话…
+            <Spinner /> {t("chat.loadingSession")}
           </div>
         ) : (
           <AcpChatView
@@ -535,7 +534,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
 
       {meta.archivedAt ? (
         <div className="border-t bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          该会话已归档，取消归档后可继续对话。
+          {t("chat.archivedNotice")}
         </div>
       ) : (
         <AcpComposer
@@ -550,7 +549,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
 
       <Dialog isOpen={renameOpen} onOpenChange={setRenameOpen}>
         <DialogHeader>
-          <DialogTitle>重命名会话</DialogTitle>
+          <DialogTitle>{t("chat.renameTitle")}</DialogTitle>
         </DialogHeader>
         <Input
           value={renameValue}
@@ -558,17 +557,17 @@ function SessionView({ sessionId }: { sessionId: string }) {
           onKeyDown={(event) => {
             if (event.key === "Enter") rename.mutate();
           }}
-          placeholder="会话名称"
+          placeholder={t("chat.sessionNameInput")}
         />
         <DialogFooter>
           <Button variant="outline" onClick={() => setRenameOpen(false)}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button
             onClick={() => rename.mutate()}
             isDisabled={!renameValue.trim() || rename.isPending}
           >
-            保存
+            {t("common.save")}
           </Button>
         </DialogFooter>
       </Dialog>
@@ -579,22 +578,19 @@ function SessionView({ sessionId }: { sessionId: string }) {
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle>永久删除这个会话？</DialogTitle>
-          <DialogDescription>
-            删除前会释放当前 ACP 会话，并移除 AACPC 本地会话记录与事件历史。不会删除 agent
-            侧保存的会话，之后仍可从 agent 导入。此操作不可撤销。
-          </DialogDescription>
+          <DialogTitle>{t("chat.deleteTitle")}</DialogTitle>
+          <DialogDescription>{t("chat.deleteDescription")}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={() => setDeleteOpen(false)}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button
             variant="destructive"
             onClick={() => remove.mutate()}
             isDisabled={remove.isPending}
           >
-            删除
+            {t("common.delete")}
           </Button>
         </DialogFooter>
       </Dialog>
@@ -605,15 +601,12 @@ function SessionView({ sessionId }: { sessionId: string }) {
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle>归档这个会话？</DialogTitle>
-          <DialogDescription>
-            归档会关闭 ACP 会话、把会话从默认列表隐藏，但保留本地记录与 agent 侧会话。
-            之后可以在归档视图中取消归档并恢复对话。
-          </DialogDescription>
+          <DialogTitle>{t("chat.archiveTitle")}</DialogTitle>
+          <DialogDescription>{t("chat.archiveDescription")}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={() => setArchiveOpen(false)}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button
             onClick={() => {
@@ -622,58 +615,50 @@ function SessionView({ sessionId }: { sessionId: string }) {
             }}
             isDisabled={action.isPending}
           >
-            归档
+            {t("shell.archive")}
           </Button>
         </DialogFooter>
       </Dialog>
 
       <Dialog isOpen={helpOpen} onOpenChange={setHelpOpen}>
         <DialogHeader>
-          <DialogTitle>关闭、归档与删除的区别</DialogTitle>
-          <DialogDescription>
-            三种操作都只影响 AACPC 本地状态，不会删除 agent 自己保存的会话历史。
-          </DialogDescription>
+          <DialogTitle>{t("chat.helpTitle")}</DialogTitle>
+          <DialogDescription>{t("chat.helpDescription")}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3 text-sm">
           <div>
-            <p className="font-medium">关闭会话</p>
-            <p className="text-muted-foreground">
-              释放当前 ACP 会话并停止 agent 处理，保留本地历史，会话仍在列表中；可随时点击「恢复会话」或继续发送消息。
-            </p>
+            <p className="font-medium">{t("chat.helpCloseTitle")}</p>
+            <p className="text-muted-foreground">{t("chat.helpCloseBody")}</p>
           </div>
           <div>
-            <p className="font-medium">归档会话</p>
-            <p className="text-muted-foreground">
-              先关闭再隐藏。默认列表不再显示，本地记录仍保留；可在「视图 → 归档」中查看，取消归档后恢复。
-            </p>
+            <p className="font-medium">{t("chat.helpArchiveTitle")}</p>
+            <p className="text-muted-foreground">{t("chat.helpArchiveBody")}</p>
           </div>
           <div>
-            <p className="font-medium">删除会话</p>
-            <p className="text-muted-foreground">
-              永久移除 AACPC 本地会话与事件历史，不可撤销。不会删除 agent 侧会话，之后可通过「导入 agent 已有会话」找回。
-            </p>
+            <p className="font-medium">{t("chat.helpDeleteTitle")}</p>
+            <p className="text-muted-foreground">{t("chat.helpDeleteBody")}</p>
           </div>
         </div>
         <DialogFooter>
-          <Button onClick={() => setHelpOpen(false)}>知道了</Button>
+          <Button onClick={() => setHelpOpen(false)}>{t("chat.gotIt")}</Button>
         </DialogFooter>
       </Dialog>
     </div>
   );
 }
 
-function statusText(status: string): string {
+function statusKey(status: string): string {
   switch (status) {
     case "starting":
-      return "启动中";
+      return "chat.status.starting";
     case "idle":
-      return "就绪";
+      return "chat.status.idle";
     case "prompting":
-      return "运行中";
+      return "chat.status.prompting";
     case "error":
-      return "异常";
+      return "chat.status.error";
     case "closed":
-      return "已关闭";
+      return "chat.status.closed";
     default:
       return status;
   }

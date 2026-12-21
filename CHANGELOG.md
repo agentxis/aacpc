@@ -8,6 +8,8 @@ All notable changes to AACPC are documented here. The format follows
 
 ### Added
 
+- Bilingual web UI (Simplified Chinese / English) with a `language` preference (`auto` / `zh` / `en`) in Settings,
+  persisted in `config.json`; `@aacpc/components` now exports `I18nProvider` / `useI18n` for shared ACP components.
 - GitHub Pages deployment workflow for `site/`, keeping the custom domain `aacpc.agentxis.com`.
 
 ## [0.1.2] - 2026-12-18

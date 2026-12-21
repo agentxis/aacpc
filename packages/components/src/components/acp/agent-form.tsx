@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "../ui/button";
+import { useI18n } from "../../i18n";
 import {
   Dialog,
   DialogDescription,
@@ -48,6 +49,7 @@ export function AcpAgentForm({
   onOpenChange,
   onSubmit,
 }: AcpAgentFormProps) {
+  const { t } = useI18n();
   const [value, setValue] = useState<AgentFormValue>(initial ?? EMPTY);
   const [saving, setSaving] = useState(false);
 
@@ -72,33 +74,35 @@ export function AcpAgentForm({
   return (
     <Dialog isOpen={open} onOpenChange={onOpenChange}>
       <DialogHeader>
-        <DialogTitle>{value.id ? "编辑 Agent" : "添加 Agent"}</DialogTitle>
-        <DialogDescription>
-          填写启动 Agent 的命令；参数按空格拆分，环境变量每行一个 KEY=VALUE。
-        </DialogDescription>
+        <DialogTitle>
+          {value.id ? t("acp.agentForm.editTitle") : t("acp.agentForm.addTitle")}
+        </DialogTitle>
+        <DialogDescription>{t("acp.agentForm.intro")}</DialogDescription>
       </DialogHeader>
 
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="agent-name">名称</FieldLabel>
+          <FieldLabel htmlFor="agent-name">{t("acp.agentForm.name")}</FieldLabel>
           <Input
             id="agent-name"
             value={value.name}
             onChange={(event) => patch({ name: event.target.value })}
-            placeholder="例如：dsh"
+            placeholder={t("acp.agentForm.namePlaceholder")}
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="agent-description">说明</FieldLabel>
+          <FieldLabel htmlFor="agent-description">
+            {t("acp.agentForm.description")}
+          </FieldLabel>
           <Input
             id="agent-description"
             value={value.description}
             onChange={(event) => patch({ description: event.target.value })}
-            placeholder="可选"
+            placeholder={t("common.optional")}
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="agent-command">命令</FieldLabel>
+          <FieldLabel htmlFor="agent-command">{t("acp.agentForm.command")}</FieldLabel>
           <Input
             id="agent-command"
             value={value.command}
@@ -107,7 +111,7 @@ export function AcpAgentForm({
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="agent-args">参数</FieldLabel>
+          <FieldLabel htmlFor="agent-args">{t("acp.agentForm.args")}</FieldLabel>
           <Input
             id="agent-args"
             value={value.args}
@@ -116,7 +120,7 @@ export function AcpAgentForm({
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="agent-env">环境变量</FieldLabel>
+          <FieldLabel htmlFor="agent-env">{t("acp.agentForm.env")}</FieldLabel>
           <Textarea
             id="agent-env"
             value={value.env}
@@ -126,40 +130,46 @@ export function AcpAgentForm({
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="agent-default-mode">默认模式</FieldLabel>
+          <FieldLabel htmlFor="agent-default-mode">
+            {t("acp.agentForm.defaultMode")}
+          </FieldLabel>
           <Input
             id="agent-default-mode"
             value={value.defaultMode}
             onChange={(event) => patch({ defaultMode: event.target.value })}
-            placeholder="可选，创建会话时自动设置"
+            placeholder={t("acp.agentForm.defaultPlaceholder")}
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="agent-default-model">默认模型</FieldLabel>
+          <FieldLabel htmlFor="agent-default-model">
+            {t("acp.agentForm.defaultModel")}
+          </FieldLabel>
           <Input
             id="agent-default-model"
             value={value.defaultModel}
             onChange={(event) => patch({ defaultModel: event.target.value })}
-            placeholder="可选，创建会话时自动设置"
+            placeholder={t("acp.agentForm.defaultPlaceholder")}
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="agent-install">安装提示</FieldLabel>
+          <FieldLabel htmlFor="agent-install">
+            {t("acp.agentForm.installHint")}
+          </FieldLabel>
           <Input
             id="agent-install"
             value={value.installHint}
             onChange={(event) => patch({ installHint: event.target.value })}
-            placeholder="可选"
+            placeholder={t("common.optional")}
           />
         </Field>
       </FieldGroup>
 
       <DialogFooter>
         <Button variant="outline" onClick={() => onOpenChange(false)}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button onClick={submit} isDisabled={saving || !value.name.trim() || !value.command.trim()}>
-          {saving ? "保存中…" : "保存"}
+          {saving ? t("common.saving") : t("common.save")}
         </Button>
       </DialogFooter>
     </Dialog>

@@ -1,6 +1,7 @@
 import { CheckCircle2, Plus, Power, RefreshCw, Settings2, Trash2, XCircle } from "lucide-react";
 
 import { Badge } from "../ui/badge";
+import { useI18n } from "../../i18n";
 import { Button } from "../ui/button";
 import {
   Card,
@@ -47,6 +48,7 @@ export function AcpAgentCard({
   onKill,
   killing,
 }: AcpAgentCardProps) {
+  const { t } = useI18n();
   return (
     <Card>
       <CardHeader>
@@ -57,22 +59,24 @@ export function AcpAgentCard({
               {agent.detected ? (
                 <Badge variant="secondary">
                   <CheckCircle2 data-icon="inline-start" />
-                  已安装
+                  {t("acp.agentCard.installed")}
                 </Badge>
               ) : (
                 <Badge variant="outline">
                   <XCircle data-icon="inline-start" />
-                  未检测到
+                  {t("acp.agentCard.notDetected")}
                 </Badge>
               )}
             </CardTitle>
             <CardDescription className="mt-1 line-clamp-2">
-              {agent.description || "自定义 Agent"}
+              {agent.description || t("acp.agentCard.customAgent")}
             </CardDescription>
             {agent.sessions !== undefined ? (
               <p className="mt-1 text-xs text-muted-foreground">
-                {agent.sessions} 个会话
-                {agent.running ? " · " + agent.running + " 个运行中" : ""}
+                {t("acp.agentCard.sessions", { count: agent.sessions })}
+                {agent.running
+                  ? " · " + t("acp.agentCard.running", { count: agent.running })
+                  : ""}
               </p>
             ) : null}
           </div>
@@ -84,21 +88,32 @@ export function AcpAgentCard({
         </code>
         {agent.defaultModel || agent.defaultMode ? (
           <p className="truncate text-xs text-muted-foreground">
-            默认{agent.defaultModel ? "模型 " + agent.defaultModel : ""}
-            {agent.defaultModel && agent.defaultMode ? " · " : ""}
-            {agent.defaultMode ? "模式 " + agent.defaultMode : ""}
+            {t("acp.agentCard.defaults", {
+              details: [
+                agent.defaultModel
+                  ? t("acp.agentCard.defaultModel", { model: agent.defaultModel })
+                  : null,
+                agent.defaultMode
+                  ? t("acp.agentCard.defaultMode", { mode: agent.defaultMode })
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            })}
           </p>
         ) : null}
         {agent.resolvedPath ? (
           <p className="truncate text-xs text-muted-foreground">{agent.resolvedPath}</p>
         ) : agent.installHint ? (
-          <p className="text-xs text-muted-foreground">安装：{agent.installHint}</p>
+          <p className="text-xs text-muted-foreground">
+            {t("acp.agentCard.install", { hint: agent.installHint })}
+          </p>
         ) : null}
       </CardContent>
       <CardFooter className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => onNewSession(agent.id)} isDisabled={!agent.detected}>
           <Plus data-icon="inline-start" />
-          新建会话
+          {t("acp.agentCard.newSession")}
         </Button>
         <Button
           size="sm"
@@ -107,7 +122,7 @@ export function AcpAgentCard({
           isDisabled={testing}
         >
           <RefreshCw data-icon="inline-start" className={testing ? "animate-spin" : undefined} />
-          测试
+          {t("common.test")}
         </Button>
         <Button
           size="sm"
@@ -116,11 +131,11 @@ export function AcpAgentCard({
           isDisabled={killing || !agent.detected}
         >
           <Power data-icon="inline-start" />
-          终止
+          {t("acp.agentCard.terminate")}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => onEdit(agent.id)}>
           <Settings2 data-icon="inline-start" />
-          编辑
+          {t("common.edit")}
         </Button>
         <Button
           size="sm"
@@ -129,7 +144,7 @@ export function AcpAgentCard({
           onClick={() => onDelete(agent.id)}
         >
           <Trash2 data-icon="inline-start" />
-          删除
+          {t("common.delete")}
         </Button>
       </CardFooter>
     </Card>

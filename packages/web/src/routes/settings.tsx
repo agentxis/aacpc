@@ -4,7 +4,7 @@ import { FolderOpen, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { AcpCwdPicker } from "@aacpc/components";
+import { AcpCwdPicker, useI18n } from "@aacpc/components";
 import { Button } from "@aacpc/components/ui/button";
 import {
   Card,
@@ -28,6 +28,7 @@ import {
 import { api } from "@/lib/api";
 
 export function SettingsPage() {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const bootstrap = useQuery({ queryKey: ["bootstrap"], queryFn: api.bootstrap });
   const { theme, setTheme } = useTheme();
@@ -37,6 +38,7 @@ export function SettingsPage() {
   const [defaultAgentId, setDefaultAgentId] = useState("");
   const [defaultModel, setDefaultModel] = useState("");
   const [defaultPermission, setDefaultPermission] = useState<"ask" | "allow" | "deny">("ask");
+  const [language, setLanguage] = useState<"auto" | "zh" | "en">("auto");
   const [pickerOpen, setPickerOpen] = useState(false);
 
   useEffect(() => {
@@ -47,6 +49,7 @@ export function SettingsPage() {
     setDefaultAgentId(bootstrap.data.config.defaultAgentId ?? "");
     setDefaultModel(bootstrap.data.config.defaultModel ?? "");
     setDefaultPermission(bootstrap.data.config.defaultPermission ?? "ask");
+    setLanguage(bootstrap.data.config.language ?? "auto");
   }, [bootstrap.data]);
 
   const save = useMutation({
@@ -58,11 +61,12 @@ export function SettingsPage() {
         defaultPermission,
         showThoughts,
         showToolOutput,
+        language,
         theme: (theme as "system" | "light" | "dark") ?? "system",
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
-      toast.success("设置已保存");
+      toast.success(t("settings.saved"));
     },
     onError: (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
   });
@@ -70,14 +74,14 @@ export function SettingsPage() {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
       <div>
-        <h1 className="font-heading text-lg font-semibold">设置</h1>
-        <p className="text-sm text-muted-foreground">偏好保存在本机 ~/.aacpc/config.json。</p>
+        <h1 className="font-heading text-lg font-semibold">{t("settings.title")}</h1>
+        <p className="text-sm text-muted-foreground">{t("settings.subtitle")}</p>
       </div>
 
       <Card className="shrink-0">
         <CardHeader>
-          <CardTitle>外观</CardTitle>
-          <CardDescription>主题与聊天展示偏好。</CardDescription>
+          <CardTitle>{t("settings.appearanceTitle")}</CardTitle>
+          <CardDescription>{t("settings.appearanceDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           <div className="flex flex-wrap gap-2">
@@ -88,13 +92,37 @@ export function SettingsPage() {
                 variant={theme === item ? "default" : "outline"}
                 onClick={() => setTheme(item)}
               >
-                {item === "system" ? "跟随系统" : item === "light" ? "浅色" : "深色"}
+                {item === "system"
+                  ? t("settings.themeSystem")
+                  : item === "light"
+                    ? t("settings.themeLight")
+                    : t("settings.themeDark")}
               </Button>
             ))}
           </div>
 
+          <Field>
+            <FieldLabel htmlFor="language">{t("settings.language")}</FieldLabel>
+            <Select
+              selectedKey={language}
+              aria-label={t("settings.language")}
+              onSelectionChange={(key) =>
+                setLanguage(String(key) as "auto" | "zh" | "en")
+              }
+            >
+              <SelectTrigger id="language" className="w-56">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem id="auto">{t("settings.languageAuto")}</SelectItem>
+                <SelectItem id="zh">简体中文</SelectItem>
+                <SelectItem id="en">English</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+
           <Field orientation="horizontal">
-            <FieldLabel htmlFor="show-thoughts">显示思考过程</FieldLabel>
+            <FieldLabel htmlFor="show-thoughts">{t("settings.showThoughts")}</FieldLabel>
             <Switch
               id="show-thoughts"
               isSelected={showThoughts}
@@ -102,7 +130,7 @@ export function SettingsPage() {
             />
           </Field>
           <Field orientation="horizontal">
-            <FieldLabel htmlFor="show-tool-output">默认展开工具输出</FieldLabel>
+            <FieldLabel htmlFor="show-tool-output">{t("settings.showToolOutput")}</FieldLabel>
             <Switch
               id="show-tool-output"
               isSelected={showToolOutput}
@@ -114,14 +142,12 @@ export function SettingsPage() {
 
       <Card className="shrink-0">
         <CardHeader>
-          <CardTitle>默认 Agent、模型与权限</CardTitle>
-          <CardDescription>
-            新建会话时使用这些默认值；agent 自身的 defaultModel 在全局默认模型为空时生效。
-          </CardDescription>
+          <CardTitle>{t("settings.defaultsTitle")}</CardTitle>
+          <CardDescription>{t("settings.defaultsDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
           <Field>
-            <FieldLabel htmlFor="default-agent">默认 Agent</FieldLabel>
+            <FieldLabel htmlFor="default-agent">{t("settings.defaultAgent")}</FieldLabel>
             <Select
               selectedKey={defaultAgentId || "__auto__"}
               onSelectionChange={(key) => {
@@ -133,7 +159,7 @@ export function SettingsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem id="__auto__">自动（首个可用 Agent）</SelectItem>
+                <SelectItem id="__auto__">{t("settings.defaultAgentAuto")}</SelectItem>
                 {(bootstrap.data?.agents ?? []).map((agent) => (
                   <SelectItem key={agent.id} id={agent.id}>
                     {agent.name}
@@ -143,16 +169,16 @@ export function SettingsPage() {
             </Select>
           </Field>
           <Field>
-            <FieldLabel htmlFor="default-model">默认模型</FieldLabel>
+            <FieldLabel htmlFor="default-model">{t("settings.defaultModel")}</FieldLabel>
             <Input
               id="default-model"
               value={defaultModel}
               onChange={(event) => setDefaultModel(event.target.value)}
-              placeholder="留空使用 agent 默认模型"
+              placeholder={t("settings.defaultModelPlaceholder")}
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="default-permission">默认权限</FieldLabel>
+            <FieldLabel htmlFor="default-permission">{t("settings.defaultPermission")}</FieldLabel>
             <Select
               selectedKey={defaultPermission}
               onSelectionChange={(key) =>
@@ -163,15 +189,13 @@ export function SettingsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem id="ask">每次询问（推荐）</SelectItem>
-                <SelectItem id="allow">自动允许（仅选择 allow_once，否则 allow_*）</SelectItem>
-                <SelectItem id="deny">自动拒绝</SelectItem>
+                <SelectItem id="ask">{t("settings.permissionAsk")}</SelectItem>
+                <SelectItem id="allow">{t("settings.permissionAllow")}</SelectItem>
+                <SelectItem id="deny">{t("settings.permissionDeny")}</SelectItem>
               </SelectContent>
             </Select>
             {defaultPermission === "allow" ? (
-              <p className="text-xs text-destructive">
-                自动允许会跳过人工确认，仅建议在受信任的本地环境中使用。
-              </p>
+              <p className="text-xs text-destructive">{t("settings.permissionAllowWarning")}</p>
             ) : null}
           </Field>
         </CardContent>
@@ -179,8 +203,8 @@ export function SettingsPage() {
 
       <Card className="shrink-0">
         <CardHeader>
-          <CardTitle>工作目录</CardTitle>
-          <CardDescription>新建会话时默认使用该目录。</CardDescription>
+          <CardTitle>{t("settings.workingDirTitle")}</CardTitle>
+          <CardDescription>{t("settings.workingDirDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="flex gap-2">
           <Input
@@ -190,27 +214,25 @@ export function SettingsPage() {
           />
           <Button variant="outline" onClick={() => setPickerOpen(true)}>
             <FolderOpen data-icon="inline-start" />
-            浏览
+            {t("common.browse")}
           </Button>
         </CardContent>
       </Card>
 
       <Card className="shrink-0">
         <CardHeader>
-          <CardTitle>数据与安全</CardTitle>
-          <CardDescription>
-            服务默认只监听 127.0.0.1；所有 API / WebSocket 都需要启动令牌。
-          </CardDescription>
+          <CardTitle>{t("settings.dataSecurityTitle")}</CardTitle>
+          <CardDescription>{t("settings.dataSecurityDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-2 text-sm">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">数据目录</span>
+            <span className="text-muted-foreground">{t("settings.dataDir")}</span>
             <code className="truncate rounded bg-muted px-2 py-1 font-mono text-xs">
               {bootstrap.data?.dataDir ?? "-"}
             </code>
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-muted-foreground">版本</span>
+            <span className="text-muted-foreground">{t("settings.version")}</span>
             <Badge variant="secondary">{bootstrap.data?.version ?? "-"}</Badge>
           </div>
         </CardContent>
@@ -219,7 +241,7 @@ export function SettingsPage() {
       <div className="flex justify-end">
         <Button onClick={() => save.mutate()} isDisabled={save.isPending}>
           <Save data-icon="inline-start" />
-          保存设置
+          {t("settings.save")}
         </Button>
       </div>
 

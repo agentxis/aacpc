@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { translate } from "@aacpc/components";
+
 import type {
   AuthMethodView,
   PendingElicitation,
@@ -70,7 +72,7 @@ export function useSessionStream(sessionId: string | undefined): SessionStream {
       if (event.type === "session.meta") setMeta(event.meta);
       if (event.type === "session.turn") setPrompting(event.phase === "start");
       if (event.type === "session.error") setError(event.message);
-      if (event.type === "session.auth") setError("需要认证");
+      if (event.type === "session.auth") setError(translate("common.authRequired"));
     };
 
     const unsubscribe = onServerEvent((event) => {

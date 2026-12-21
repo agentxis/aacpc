@@ -37,6 +37,7 @@ ACP 让 agent 可以在不同编辑器之间复用；AACPC 给这套协议一个
 - 工作区：按目录聚合会话、收藏、归档、重命名、搜索与过滤。
 - 由 ACP `configOptions` 驱动的模型 / 推理强度 / 模式选择器。
 - 在设置中配置默认 agent、默认模型与默认权限策略。
+- 简体中文 / English 界面，可在设置中选择语言（默认跟随浏览器）。
 - 明确区分会话的**关闭**、**归档**与**删除**语义（见 [docs/sessions.md](docs/sessions.md)）。
 - 配置、agent 环境变量、会话历史与日志都在 `~/.aacpc`（可用 `AACPC_HOME` 覆盖）。
 
@@ -118,7 +119,7 @@ aacpc --version
 
 ```text
 ~/.aacpc/
-├── config.json     # 主题、默认工作目录/agent/模型/权限、UI 偏好
+├── config.json     # 语言、主题、默认工作目录/agent/模型/权限、UI 偏好
 ├── agents.json     # agent 命令、参数、环境变量与默认值
 ├── sessions.json   # 会话元数据与事件历史
 ├── workspaces.json # 已登记工作区
@@ -126,6 +127,12 @@ aacpc --version
 ```
 
 首次启动只预置 **OpenCode** 一个 agent；更多 agent 可在 UI 的「Agent 仓库」中添加。AACPC 不会自动安装二进制。
+
+### 界面语言
+
+AACPC Web 界面支持简体中文与英文。在「设置 → 外观 → 语言」中选择：`auto`（默认，跟随浏览器）、`zh` 或
+`en`。选择保存在 `config.json`，切换后无需刷新页面。agent 提供的内容（会话标题、工具名、权限选项名称、回复等）
+按原样展示。
 
 ### 默认配置
 

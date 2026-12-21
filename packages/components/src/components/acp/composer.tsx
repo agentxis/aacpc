@@ -3,6 +3,7 @@ import { ArrowUp, Square } from "lucide-react";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { cn } from "../../lib/utils";
+import { useI18n } from "../../i18n";
 
 export interface AcpComposerProps {
   value: string;
@@ -21,8 +22,9 @@ export function AcpComposer({
   onStop,
   prompting,
   disabled = false,
-  placeholder = "输入任务，Enter 发送，Shift+Enter 换行",
+  placeholder,
 }: AcpComposerProps) {
+  const { t } = useI18n();
   const canSend = value.trim().length > 0 && !disabled && !prompting;
 
   return (
@@ -42,16 +44,16 @@ export function AcpComposer({
               if (canSend) onSend();
             }
           }}
-          placeholder={placeholder}
+          placeholder={placeholder ?? t("acp.composer.placeholder")}
           disabled={disabled}
           className="max-h-56 min-h-20 resize-none border-0 bg-transparent px-1 py-1 shadow-none focus-visible:ring-0"
         />
         <div className="flex items-center justify-between gap-2">
           <span className="px-1 text-xs text-muted-foreground">
-            {prompting ? "agent 正在响应…" : "输入内容，agent 将流式回复"}
+            {prompting ? t("acp.composer.prompting") : t("acp.composer.hint")}
           </span>
           {prompting ? (
-            <Button size="icon" variant="outline" onClick={onStop} aria-label="停止">
+            <Button size="icon" variant="outline" onClick={onStop} aria-label={t("common.stop")}>
               <Square data-icon="inline-start" />
             </Button>
           ) : (
@@ -59,7 +61,7 @@ export function AcpComposer({
               size="icon"
               onClick={onSend}
               isDisabled={!canSend}
-              aria-label="发送"
+              aria-label={t("common.send")}
             >
               <ArrowUp data-icon="inline-start" />
             </Button>

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   AcpAgentCard,
   AcpAgentForm,
+  useI18n,
   type AgentCardData,
   type AgentFormValue,
 } from "@aacpc/components";
@@ -35,6 +36,7 @@ import type { RegistryAgentView } from "@aacpc/protocol";
 import { api } from "@/lib/api";
 
 export function AgentsPage() {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const bootstrap = useQuery({ queryKey: ["bootstrap"], queryFn: api.bootstrap });
@@ -56,7 +58,7 @@ export function AgentsPage() {
     mutationFn: (value: AgentFormValue) => api.createAgent(toPayload(value)),
     onSuccess: () => {
       refresh();
-      toast.success("已添加 agent");
+      toast.success(t("agents.added"));
     },
     onError: (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
   });
@@ -65,7 +67,7 @@ export function AgentsPage() {
     mutationFn: (value: AgentFormValue) => api.updateAgent(value.id ?? "", toPayload(value)),
     onSuccess: () => {
       refresh();
-      toast.success("已保存");
+      toast.success(t("agents.saved"));
     },
     onError: (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
   });
@@ -75,7 +77,7 @@ export function AgentsPage() {
     onSuccess: () => {
       refresh();
       setDeleting(null);
-      toast.success("已删除");
+      toast.success(t("agents.deleted"));
     },
     onError: (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
   });
@@ -107,7 +109,7 @@ export function AgentsPage() {
       }),
     onSuccess: () => {
       refresh();
-      toast.success("已添加 agent");
+      toast.success(t("agents.added"));
     },
     onError: (error: unknown) =>
       toast.error(error instanceof Error ? error.message : String(error)),
@@ -117,7 +119,7 @@ export function AgentsPage() {
     mutationFn: (id: string) => api.killAgent(id),
     onSuccess: () => {
       refresh();
-      toast.success("已终止 agent 进程");
+      toast.success(t("agents.killed"));
     },
     onError: (error: unknown) =>
       toast.error(error instanceof Error ? error.message : String(error)),
@@ -142,9 +144,7 @@ export function AgentsPage() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="font-heading text-lg font-semibold">Agents</h1>
-          <p className="text-sm text-muted-foreground">
-            管理本机可启动的 Agent。命令、参数与环境变量只保存在本机。
-          </p>
+          <p className="text-sm text-muted-foreground">{t("agents.description")}</p>
         </div>
         <Button
           onClick={() => {
@@ -153,32 +153,32 @@ export function AgentsPage() {
           }}
         >
           <Plus data-icon="inline-start" />
-          添加 Agent
+          {t("agents.add")}
         </Button>
       </div>
 
       <div className="order-1 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Card size="sm">
           <CardHeader>
-            <CardDescription>Agent 配置</CardDescription>
+            <CardDescription>{t("agents.configs")}</CardDescription>
             <CardTitle>{agents.length}</CardTitle>
           </CardHeader>
         </Card>
         <Card size="sm">
           <CardHeader>
-            <CardDescription>可用</CardDescription>
+            <CardDescription>{t("agents.available")}</CardDescription>
             <CardTitle>{agents.filter((agent) => agent.detected).length}</CardTitle>
           </CardHeader>
         </Card>
         <Card size="sm">
           <CardHeader>
-            <CardDescription>会话总数</CardDescription>
+            <CardDescription>{t("agents.sessionsTotal")}</CardDescription>
             <CardTitle>{sessionsTotal}</CardTitle>
           </CardHeader>
         </Card>
         <Card size="sm">
           <CardHeader>
-            <CardDescription>运行中</CardDescription>
+            <CardDescription>{t("agents.running")}</CardDescription>
             <CardTitle>{runningTotal}</CardTitle>
           </CardHeader>
         </Card>
@@ -187,13 +187,17 @@ export function AgentsPage() {
       <div className="order-3 flex flex-col gap-4">
       {bootstrap.isLoading ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Spinner /> 读取 agents…
+          <Spinner /> {t("agents.loading")}
         </div>
       ) : agents.length === 0 ? (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>还没有 agent</EmptyTitle>
-            <EmptyDescription>添加一个命令，例如 <code>dsh acp</code>。</EmptyDescription>
+            <EmptyTitle>{t("agents.emptyTitle")}</EmptyTitle>
+            <EmptyDescription>
+              {t("agents.emptyDescriptionBefore")}
+              <code>dsh acp</code>
+              {t("agents.emptyDescriptionAfter")}
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -217,12 +221,14 @@ export function AgentsPage() {
                   .then((result) => {
                     if (result.ok) {
                       const extra = result.authMethods?.length
-                        ? "，认证方式：" + result.authMethods.join(", ")
+                        ? t("agents.authMethods", { methods: result.authMethods.join(", ") })
                         : "";
-                      const url = result.authUrl ? "，授权链接：" + result.authUrl : "";
-                      toast.success("agent 已启动" + extra + url);
+                      const url = result.authUrl
+                        ? t("agents.authUrl", { url: result.authUrl })
+                        : "";
+                      toast.success(t("agents.started") + extra + url);
                     } else {
-                      toast.error(result.error ?? "agent 启动失败");
+                      toast.error(result.error ?? t("agents.startFailed"));
                     }
                   })
                   .catch((error: unknown) =>
@@ -261,13 +267,13 @@ export function AgentsPage() {
 
       <Card className="order-2">
         <CardHeader>
-          <CardTitle>Agent 仓库</CardTitle>
+          <CardTitle>{t("agents.registryTitle")}</CardTitle>
           <div className="relative">
             <Search className="pointer-events-none absolute top-2.5 left-2 size-3.5 text-muted-foreground" />
             <Input
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
-              placeholder="搜索 Agent"
+              placeholder={t("agents.searchPlaceholder")}
               className="h-8 w-56 pl-7 text-xs"
             />
           </div>
@@ -276,7 +282,7 @@ export function AgentsPage() {
           {registry.isError ? (
             <div className="flex flex-col gap-2 p-4 text-sm">
               <p className="text-destructive">
-                Registry 加载失败：
+                {t("agents.registryLoadFailed")}
                 {registry.error instanceof Error
                   ? registry.error.message
                   : String(registry.error)}
@@ -287,23 +293,23 @@ export function AgentsPage() {
                 className="w-fit"
                 onClick={() => void registry.refetch()}
               >
-                重试
+                {t("common.retry")}
               </Button>
             </div>
           ) : registry.isLoading ? (
             <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
-              <Spinner /> 读取 registry…
+              <Spinner /> {t("agents.loadingRegistry")}
             </div>
           ) : !registry.data ? (
             <div className="flex flex-col gap-2 p-4 text-sm text-muted-foreground">
-              <p>Registry 暂无数据。</p>
+              <p>{t("agents.registryEmpty")}</p>
               <Button
                 size="sm"
                 variant="outline"
                 className="w-fit"
                 onClick={() => void registry.refetch()}
               >
-                重新加载
+                {t("agents.reload")}
               </Button>
             </div>
           ) : (
@@ -323,7 +329,9 @@ export function AgentsPage() {
                           <span className="text-sm font-medium">{item.name}</span>
                           <Badge variant="outline">v{item.version}</Badge>
                           <Badge variant={item.installed ? "secondary" : "outline"}>
-                            {item.installed ? "已安装" : "未安装"}
+                            {item.installed
+                              ? t("agents.installed")
+                              : t("agents.notInstalled")}
                           </Badge>
                         </div>
                         <p className="truncate text-xs text-muted-foreground">
@@ -336,13 +344,15 @@ export function AgentsPage() {
                         isDisabled={configured || addRegistry.isPending}
                         onClick={() => addRegistry.mutate(item)}
                       >
-                        {configured ? "已添加" : "添加"}
+                        {configured ? t("agents.addedButton") : t("agents.addButton")}
                       </Button>
                     </div>
                   );
                 })}
                 {filteredRegistry.length === 0 ? (
-                  <p className="p-4 text-sm text-muted-foreground">没有匹配的 Agent</p>
+                  <p className="p-4 text-sm text-muted-foreground">
+                    {t("agents.noMatch")}
+                  </p>
                 ) : null}
               </div>
             </ScrollArea>
@@ -352,7 +362,7 @@ export function AgentsPage() {
 
       <div className="order-4 flex items-center gap-2 rounded-xl border bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
         <Bot className="size-4" />
-        未检测到的 agent 仍会显示；安装命令见卡片提示。AACPC 不会自动安装。
+        {t("agents.footer")}
       </div>
 
       <AcpAgentForm
@@ -374,21 +384,21 @@ export function AgentsPage() {
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle>删除 {deleting?.name}？</DialogTitle>
-          <DialogDescription>
-            只删除本机配置；不会卸载对应命令，也不会删除已有会话记录。
-          </DialogDescription>
+          <DialogTitle>
+            {t("agents.deleteTitle", { name: deleting?.name ?? "" })}
+          </DialogTitle>
+          <DialogDescription>{t("agents.deleteDescription")}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={() => setDeleting(null)}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button
             variant="destructive"
             isDisabled={deleteAgent.isPending}
             onClick={() => deleting && deleteAgent.mutate(deleting.id)}
           >
-            删除
+            {t("common.delete")}
           </Button>
         </DialogFooter>
       </Dialog>
