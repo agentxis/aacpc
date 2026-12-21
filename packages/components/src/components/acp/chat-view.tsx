@@ -60,6 +60,7 @@ import {
   TraceTitle,
 } from "../ui/trace";
 import { cn } from "../../lib/utils";
+import { useI18n } from "../../i18n";
 import { AcpElicitationCard, type ElicitationRequestView } from "./elicitation";
 import { AcpMarkdown } from "./markdown";
 import type {
@@ -94,6 +95,7 @@ export function AcpChatView({
   onAnswerPermission,
   onAnswerElicitation,
 }: AcpChatViewProps) {
+  const { t } = useI18n();
   const visibleItems = showThoughts
     ? items
     : items.filter((item) => item.kind !== "thought");
@@ -105,10 +107,8 @@ export function AcpChatView({
             {items.length === 0 && !prompting ? (
               <Empty className="border-0">
                 <EmptyHeader>
-                  <EmptyTitle>开始对话</EmptyTitle>
-                  <EmptyDescription>
-                    在下方输入任务，agent 会流式返回消息、思考与工具调用。
-                  </EmptyDescription>
+                  <EmptyTitle>{t("acp.chat.emptyTitle")}</EmptyTitle>
+                  <EmptyDescription>{t("acp.chat.emptyDescription")}</EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : null}
@@ -159,7 +159,7 @@ export function AcpChatView({
               <MessageScrollerItem messageId="acp-running">
                 <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
                   <Spinner className="size-4" />
-                  正在处理…
+                  {t("acp.chat.processing")}
                 </div>
               </MessageScrollerItem>
             ) : null}
@@ -180,6 +180,7 @@ function TimelineRow({
   defaultToolExpanded: boolean;
   animate: boolean;
 }) {
+  const { t } = useI18n();
   switch (item.kind) {
     case "user":
       return (
@@ -216,8 +217,10 @@ function TimelineRow({
                     <TraceIcon>
                       <Brain />
                     </TraceIcon>
-                    <TraceTitle>思考</TraceTitle>
-                    <TraceDescription>{item.text.length} 字</TraceDescription>
+                    <TraceTitle>{t("acp.chat.thought")}</TraceTitle>
+                    <TraceDescription>
+                      {t("acp.chat.thoughtChars", { count: item.text.length })}
+                    </TraceDescription>
                   </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
@@ -248,7 +251,7 @@ function TimelineRow({
           <MessageContent>
             <Card>
               <CardHeader>
-                <CardTitle>执行计划</CardTitle>
+                <CardTitle>{t("acp.chat.plan")}</CardTitle>
               </CardHeader>
               <CardContent>
                 <AcpMarkdown>{item.text}</AcpMarkdown>
@@ -262,7 +265,9 @@ function TimelineRow({
         <Message align="start">
           <MessageContent>
             <Alert>
-              <AlertTitle>{item.severity === "error" ? "错误" : "提示"}</AlertTitle>
+              <AlertTitle>
+                {item.severity === "error" ? t("acp.chat.error") : t("acp.chat.notice")}
+              </AlertTitle>
               <AlertDescription>{item.message}</AlertDescription>
             </Alert>
           </MessageContent>
@@ -273,7 +278,7 @@ function TimelineRow({
         <Message align="start">
           <MessageContent>
             <Alert variant="destructive">
-              <AlertTitle>运行出错</AlertTitle>
+              <AlertTitle>{t("acp.chat.runError")}</AlertTitle>
               <AlertDescription>
                 <div>{item.message}</div>
                 {item.detail ? (
@@ -298,6 +303,7 @@ function ToolRow({
   tool: ToolCallView;
   defaultExpanded: boolean;
 }) {
+  const { t } = useI18n();
   const Icon = toolIcon(tool.kind);
   const status = traceStatus(tool.status);
   const hasDetail = tool.content.length > 0 || Boolean(tool.rawOutput);
@@ -307,7 +313,9 @@ function ToolRow({
         <Icon />
       </TraceIcon>
       <TraceTitle>{tool.title}</TraceTitle>
-      <TraceDescription>{statusLabel(tool.status)}</TraceDescription>
+      <TraceDescription>
+        {statusKey(tool.status) ? t(statusKey(tool.status)) : ""}
+      </TraceDescription>
     </TraceLine>
   );
 
@@ -404,6 +412,7 @@ function DiffView({
 }
 
 function PlanCard({ entries }: { entries: PlanEntryView[] }) {
+  const { t } = useI18n();
   const done = entries.filter((entry) => entry.status === "completed").length;
   const percent = entries.length
     ? Math.round((done / entries.length) * 100)
@@ -412,14 +421,14 @@ function PlanCard({ entries }: { entries: PlanEntryView[] }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>执行计划</CardTitle>
+        <CardTitle>{t("acp.chat.plan")}</CardTitle>
         <Badge variant="secondary">
           {done + "/" + entries.length}
         </Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <Progress value={percent}>
-          <ProgressLabel>进度</ProgressLabel>
+          <ProgressLabel>{t("acp.chat.progress")}</ProgressLabel>
           <ProgressValue />
         </Progress>
         <div className="flex flex-col gap-1.5">
@@ -464,6 +473,7 @@ function PermissionRow({
   permission: PendingPermissionView;
   onAnswer: (requestId: string, optionId: string | null) => void;
 }) {
+  const { t } = useI18n();
   return (
     <Message align="start">
       <MessageContent>
@@ -473,10 +483,12 @@ function PermissionRow({
           </ItemMedia>
           <ItemContent>
             <ItemTitle>
-              需要确认：{permission.toolCall.title ?? "工具调用"}
+              {t("acp.chat.confirm", {
+                title: permission.toolCall.title ?? t("acp.chat.toolCall"),
+              })}
             </ItemTitle>
             <ItemDescription>
-              {permission.toolCall.kind ?? "other"} · 请选择如何处理
+              {t("acp.chat.confirmHint", { kind: permission.toolCall.kind ?? "other" })}
             </ItemDescription>
           </ItemContent>
           <ItemActions className="flex-wrap">
@@ -495,7 +507,7 @@ function PermissionRow({
               variant="ghost"
               onClick={() => onAnswer(permission.id, null)}
             >
-              取消
+              {t("common.cancel")}
             </Button>
           </ItemActions>
         </Item>
@@ -536,16 +548,16 @@ function traceStatus(
   return undefined;
 }
 
-function statusLabel(status: ToolCallView["status"]): string {
+function statusKey(status: ToolCallView["status"]): string {
   switch (status) {
     case "pending":
-      return "等待中";
+      return "acp.chat.status.pending";
     case "in_progress":
-      return "运行中";
+      return "acp.chat.status.inProgress";
     case "completed":
-      return "完成";
+      return "acp.chat.status.completed";
     case "failed":
-      return "失败";
+      return "acp.chat.status.failed";
     default:
       return "";
   }

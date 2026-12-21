@@ -12,6 +12,7 @@ import {
 import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Spinner } from "../ui/spinner";
+import { useI18n } from "../../i18n";
 
 export interface DirEntry {
   name: string;
@@ -39,6 +40,7 @@ export function AcpCwdPicker({
   onChange,
   loadDirs,
 }: AcpCwdPickerProps) {
+  const { t } = useI18n();
   const [data, setData] = useState<DirListing | null>(null);
   const [path, setPath] = useState(value);
   const [loading, setLoading] = useState(false);
@@ -65,22 +67,21 @@ export function AcpCwdPicker({
   return (
     <Dialog isOpen={open} onOpenChange={onOpenChange} className="sm:max-w-2xl">
       <DialogHeader>
-        <DialogTitle>选择工作目录</DialogTitle>
-        <DialogDescription>
-          agent 的会话 cwd 会设为该目录，文件读写与终端也以它为基准。
-        </DialogDescription>
+        <DialogTitle>{t("acp.cwdPicker.title")}</DialogTitle>
+        <DialogDescription>{t("acp.cwdPicker.description")}</DialogDescription>
       </DialogHeader>
 
       <div className="flex items-center gap-2">
         <Button
           size="icon"
           variant="outline"
-          aria-label="上一级"
+          aria-label={t("acp.cwdPicker.up")}
           onClick={() => data && void load(data.parent)}
         >
           <ArrowUp />
         </Button>
         <Input
+          dir="ltr"
           value={path}
           onChange={(event) => setPath(event.target.value)}
           onKeyDown={(event) => {
@@ -89,11 +90,11 @@ export function AcpCwdPicker({
           className="font-mono text-xs"
         />
         <Button variant="outline" onClick={() => void load(path)}>
-          前往
+          {t("acp.cwdPicker.go")}
         </Button>
         <Button variant="ghost" onClick={() => void load(undefined)}>
           <HardDrive data-icon="inline-start" />
-          主目录
+          {t("acp.cwdPicker.home")}
         </Button>
       </div>
 
@@ -101,7 +102,7 @@ export function AcpCwdPicker({
         <div className="flex flex-col p-2">
           {loading ? (
             <div className="flex items-center justify-center gap-2 p-4 text-sm text-muted-foreground">
-              <Spinner /> 读取中…
+              <Spinner /> {t("common.loading")}
             </div>
           ) : error ? (
             <p className="p-4 text-sm text-destructive">{error}</p>
@@ -118,14 +119,14 @@ export function AcpCwdPicker({
               </Button>
             ))
           ) : (
-            <p className="p-4 text-sm text-muted-foreground">没有子目录</p>
+            <p className="p-4 text-sm text-muted-foreground">{t("acp.cwdPicker.empty")}</p>
           )}
         </div>
       </ScrollArea>
 
       <DialogFooter>
         <Button variant="outline" onClick={() => onOpenChange(false)}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button
           onClick={() => {
@@ -134,7 +135,7 @@ export function AcpCwdPicker({
           }}
           isDisabled={!data}
         >
-          选择此目录
+          {t("acp.cwdPicker.choose")}
         </Button>
       </DialogFooter>
     </Dialog>

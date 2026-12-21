@@ -4,6 +4,7 @@ import { Download, FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { useI18n } from "@aacpc/components";
 import type { AgentView } from "@aacpc/protocol";
 import { Badge } from "@aacpc/components/ui/badge";
 import { Button } from "@aacpc/components/ui/button";
@@ -40,6 +41,7 @@ export function SessionImportDialog({
   defaultAgentId,
   onOpenChange,
 }: SessionImportDialogProps) {
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [agentId, setAgentId] = useState("");
@@ -68,7 +70,7 @@ export function SessionImportDialog({
     onSuccess: (session) => {
       void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
-      toast.success("已导入会话");
+      toast.success(t("importDialog.importedToast"));
       onOpenChange(false);
       navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } });
     },
@@ -79,14 +81,12 @@ export function SessionImportDialog({
   return (
     <Dialog isOpen={open} onOpenChange={onOpenChange}>
       <DialogHeader>
-        <DialogTitle>导入 agent 已有会话</DialogTitle>
-        <DialogDescription>
-          通过 ACP session/list 读取 agent 记录的会话，再用 session/load 恢复上下文。
-        </DialogDescription>
+        <DialogTitle>{t("importDialog.title")}</DialogTitle>
+        <DialogDescription>{t("importDialog.description")}</DialogDescription>
       </DialogHeader>
 
       <Field>
-        <FieldLabel htmlFor="import-agent">Agent</FieldLabel>
+        <FieldLabel htmlFor="import-agent">{t("chat.agentLabel")}</FieldLabel>
         <Select selectedKey={agentId} onSelectionChange={(key) => setAgentId(String(key))}>
           <SelectTrigger id="import-agent">
             <SelectValue />
@@ -105,7 +105,7 @@ export function SessionImportDialog({
         <div className="flex flex-col">
           {sessions.isLoading ? (
             <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
-              <Spinner /> 读取 agent 会话…
+              <Spinner /> {t("importDialog.loading")}
             </div>
           ) : sessions.isError ? (
             <p className="p-4 text-sm text-destructive">
@@ -123,15 +123,24 @@ export function SessionImportDialog({
                     <span className="truncate text-sm font-medium">
                       {item.title || item.sessionId}
                     </span>
-                    {item.imported ? <Badge variant="secondary">已导入</Badge> : null}
+                    {item.imported ? (
+                      <Badge variant="secondary">{t("importDialog.imported")}</Badge>
+                    ) : null}
                   </div>
-                  <p className="mt-0.5 flex items-center gap-1 truncate font-mono text-xs text-muted-foreground">
+                  <p
+                    dir="ltr"
+                    className="mt-0.5 flex items-center gap-1 truncate font-mono text-xs text-muted-foreground"
+                  >
                     <FolderOpen className="size-3" />
                     {item.cwd}
                   </p>
                   {item.updatedAt ? (
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      更新于 {new Date(item.updatedAt).toLocaleString("zh-CN")}
+                      {t("importDialog.updated", {
+                        time: new Date(item.updatedAt).toLocaleString(
+                          locale === "zh" ? "zh-CN" : "en-US",
+                        ),
+                      })}
                     </p>
                   ) : null}
                 </div>
@@ -149,19 +158,19 @@ export function SessionImportDialog({
                   }
                 >
                   <Download data-icon="inline-start" />
-                  {item.imported ? "已导入" : "导入"}
+                  {item.imported ? t("importDialog.imported") : t("importDialog.import")}
                 </Button>
               </div>
             ))
           ) : (
-            <p className="p-4 text-sm text-muted-foreground">该 agent 没有可导入的会话。</p>
+            <p className="p-4 text-sm text-muted-foreground">{t("importDialog.empty")}</p>
           )}
         </div>
       </ScrollArea>
 
       <DialogFooter>
         <Button variant="outline" onClick={() => onOpenChange(false)}>
-          关闭
+          {t("common.close")}
         </Button>
       </DialogFooter>
     </Dialog>

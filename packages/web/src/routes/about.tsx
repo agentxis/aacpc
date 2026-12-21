@@ -1,5 +1,6 @@
 import { ExternalLink } from "lucide-react";
 
+import { useI18n } from "@aacpc/components";
 import { Badge } from "@aacpc/components/ui/badge";
 import {
   Card,
@@ -10,22 +11,18 @@ import {
 } from "@aacpc/components/ui/card";
 
 export function AboutPage() {
+  const { t } = useI18n();
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-6">
       <div>
-        <h1 className="font-heading text-lg font-semibold">关于 AACPC</h1>
-        <p className="text-sm text-muted-foreground">
-          AACPC（Alternative Agent Client Protocol Client）是 Agent Client Protocol
-          的本地 Web 客户端。浏览器是 UI，Node 进程是 ACP client。
-        </p>
+        <h1 className="font-heading text-lg font-semibold">{t("about.title")}</h1>
+        <p className="text-sm text-muted-foreground">{t("about.description")}</p>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>协议与运行时</CardTitle>
-          <CardDescription>
-            AACPC 使用 @agentclientprotocol/sdk 的稳定 ACP v1 入口。
-          </CardDescription>
+          <CardTitle>{t("about.protocolTitle")}</CardTitle>
+          <CardDescription>{t("about.protocolDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-2">
           <Badge>ACP v1</Badge>
@@ -37,7 +34,7 @@ export function AboutPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>链接</CardTitle>
+          <CardTitle>{t("about.links")}</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-2 text-sm">
           <a
@@ -46,7 +43,7 @@ export function AboutPage() {
             rel="noreferrer"
             className="flex items-center gap-2 text-primary underline-offset-4 hover:underline"
           >
-            官网 aacpc.agentxis.com
+            {t("about.website")}
             <ExternalLink className="size-3" />
           </a>
           <a
@@ -55,7 +52,7 @@ export function AboutPage() {
             rel="noreferrer"
             className="flex items-center gap-2 text-primary underline-offset-4 hover:underline"
           >
-            GitHub 仓库
+            {t("about.github")}
             <ExternalLink className="size-3" />
           </a>
           <a

@@ -20,6 +20,7 @@ describe("AppConfigStore", () => {
     const defaults = defaultAppConfig();
     expect(defaults).toMatchObject({
       version: 1,
+      language: "auto",
       theme: "system",
       defaultAgentId: "",
       defaultModel: "",
@@ -36,11 +37,12 @@ describe("AppConfigStore", () => {
     expect(new AppConfigStore(dir).read().defaultPermission).toBe("ask");
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify({ defaultPermission: "wild", theme: "neon", defaultCwd: "" }),
+      JSON.stringify({ defaultPermission: "wild", theme: "neon", language: "de", defaultCwd: "" }),
     );
     const loaded = new AppConfigStore(dir).read();
     expect(loaded.defaultPermission).toBe("ask");
     expect(loaded.theme).toBe("system");
+    expect(loaded.language).toBe("auto");
     expect(loaded.defaultCwd).toBe(defaultAppConfig().defaultCwd);
   });
 
@@ -50,14 +52,17 @@ describe("AppConfigStore", () => {
     const saved = store.save({
       ...store.read(),
       theme: "dark",
+      language: "ar",
       defaultAgentId: "mock",
       defaultModel: "m1",
       defaultPermission: "allow",
     });
     expect(saved.theme).toBe("dark");
+    expect(saved.language).toBe("ar");
     const reloaded = new AppConfigStore(dir).read();
     expect(reloaded).toMatchObject({
       theme: "dark",
+      language: "ar",
       defaultAgentId: "mock",
       defaultModel: "m1",
       defaultPermission: "allow",

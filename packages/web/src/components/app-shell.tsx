@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import {
   AcpElicitationCard,
   cn,
+  useI18n,
   type ElicitationRequestView,
 } from "@aacpc/components";
 import { Alert, AlertDescription, AlertTitle } from "@aacpc/components/ui/alert";
@@ -61,6 +62,7 @@ import { onServerEvent, startWs, wsStatusAtom } from "@/lib/ws";
 import { WorkspaceDialog } from "./workspace-dialog";
 
 export function AppShell() {
+  const { t, direction } = useI18n();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [requestScopedElicitation, setRequestScopedElicitation] =
     useState<ElicitationRequestView | null>(null);
@@ -97,10 +99,13 @@ export function AppShell() {
     return (
       <div className="flex min-h-dvh items-center justify-center p-6">
         <Alert className="max-w-lg">
-          <AlertTitle>缺少访问令牌</AlertTitle>
+          <AlertTitle>{t("shell.missingTokenTitle")}</AlertTitle>
           <AlertDescription>
-            请通过 <code>aacpc</code> 命令打印的地址访问（地址里带
-            <code>?token=...</code>），不要直接打开端口。
+            {t("shell.missingTokenBefore")}
+            <code>aacpc</code>
+            {t("shell.missingTokenAfter")}
+            <code>?token=...</code>
+            {t("shell.missingTokenEnd")}
           </AlertDescription>
         </Alert>
       </div>
@@ -113,12 +118,13 @@ export function AppShell() {
     return (
       <div className="flex min-h-dvh items-center justify-center p-6">
         <Alert variant="destructive" className="max-w-lg">
-          <AlertTitle>无法连接到 AACPC</AlertTitle>
+          <AlertTitle>{t("shell.connectErrorTitle")}</AlertTitle>
           <AlertDescription className="flex flex-col gap-3">
             <span>{message}</span>
             <span>
-              如果 AACPC 重启过，旧标签页里的 token 会失效。请使用 AACPC
-              最新打印的带 <code>?token=...</code> 的地址重新打开。
+              {t("shell.reconnectBefore")}
+              <code>?token=...</code>
+              {t("shell.reconnectAfter")}
             </span>
             <Button
               variant="outline"
@@ -128,7 +134,7 @@ export function AppShell() {
                 window.location.reload();
               }}
             >
-              清除旧令牌并重试
+              {t("shell.clearTokenRetry")}
             </Button>
           </AlertDescription>
         </Alert>
@@ -160,7 +166,7 @@ export function AppShell() {
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label="打开导航"
+            aria-label={t("shell.openNav")}
             onClick={() => setMobileOpen(true)}
           >
             <Menu />
@@ -174,14 +180,14 @@ export function AppShell() {
       </div>
 
       <Sheet isOpen={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="w-72 p-0">
-          <SheetTitle className="sr-only">导航</SheetTitle>
+        <SheetContent side={direction === "rtl" ? "right" : "left"} className="w-72 p-0">
+          <SheetTitle className="sr-only">{t("shell.nav")}</SheetTitle>
           {sidebar}
         </SheetContent>
       </Sheet>
-      <Toaster />
+      <Toaster dir={direction} />
       {requestScopedElicitation ? (
-        <div className="fixed right-4 bottom-4 z-40 w-[28rem] max-w-[calc(100vw-2rem)]">
+        <div className="fixed end-4 bottom-4 z-40 w-[28rem] max-w-[calc(100vw-2rem)]">
           <AcpElicitationCard
             request={requestScopedElicitation}
             onReply={(requestId, action, content) => {
@@ -219,6 +225,7 @@ function SidebarContent({
   wsStatus: "connecting" | "open" | "closed";
   onNavigate: () => void;
 }) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [keyword, setKeyword] = useState("");
@@ -328,10 +335,10 @@ function SidebarContent({
   const saveWorkspace = async (path: string, name: string) => {
     if (dialog?.mode === "create") {
       await api.createWorkspace(path, name || undefined);
-      toast.success("工作区已创建");
+      toast.success(t("shell.workspaceCreated"));
     } else if (dialog?.mode === "rename") {
       await api.renameWorkspace(path, name);
-      toast.success("工作区已重命名");
+      toast.success(t("shell.workspaceRenamed"));
     }
     refresh();
   };
@@ -340,8 +347,8 @@ function SidebarContent({
     if (!removing) return;
     try {
       const result = await api.removeWorkspace(removing.path);
-      if (result.ok) toast.success("已移出登记");
-      else toast.error("该工作区来自会话自动发现，无法移出");
+      if (result.ok) toast.success(t("shell.unregistered"));
+      else toast.error(t("shell.cannotUnregister"));
       setRemoving(null);
       refresh();
     } catch (error) {
@@ -370,17 +377,17 @@ function SidebarContent({
           }}
         >
           <MessageSquarePlus data-icon="inline-start" />
-          新建会话
+          {t("shell.newSession")}
         </Button>
       </div>
 
       <div className="flex items-center justify-between px-3 pb-1 text-xs text-muted-foreground">
-        <span>工作区</span>
+        <span>{t("shell.workspaces")}</span>
         <div className="flex items-center gap-0.5">
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="搜索"
+            aria-label={t("shell.search")}
             onClick={() => setSearchOpen((value) => !value)}
           >
             <Search />
@@ -394,7 +401,7 @@ function SidebarContent({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="新建工作区"
+            aria-label={t("shell.newWorkspace")}
             onClick={() =>
               setDialog({ mode: "create", path: "", name: "" })
             }
@@ -416,7 +423,7 @@ function SidebarContent({
                 setSearchOpen(false);
               }
             }}
-            placeholder="搜索会话/工作区"
+            placeholder={t("shell.searchPlaceholder")}
             className="h-7 text-xs"
           />
         </div>
@@ -436,7 +443,7 @@ function SidebarContent({
                 <div className="mb-1 flex flex-col gap-0.5">
                   <div className="flex items-center gap-1 px-3 py-1 text-[11px] font-medium text-muted-foreground">
                     <Pin className="size-3" />
-                    收藏
+                    {t("shell.favorites")}
                   </div>
                   {favorites.map((session) => (
                     <SessionRow
@@ -475,10 +482,16 @@ function SidebarContent({
                           <Button
                             size="icon-xs"
                             variant="ghost"
-                            aria-label={isCollapsed ? "展开" : "折叠"}
+                            aria-label={
+                              isCollapsed ? t("shell.expand") : t("shell.collapse")
+                            }
                             onClick={() => toggleCollapsed(group.path)}
                           >
-                            {isCollapsed ? <ChevronRight /> : <ChevronDown />}
+                            {isCollapsed ? (
+                              <ChevronRight className="rtl:rotate-180" />
+                            ) : (
+                              <ChevronDown />
+                            )}
                           </Button>
                           <button
                             type="button"
@@ -494,7 +507,7 @@ function SidebarContent({
                           <Button
                             size="icon-xs"
                             variant="ghost"
-                            aria-label="在此工作区新建会话"
+                            aria-label={t("shell.newSessionInWorkspace")}
                             onClick={() => openWorkspaceSession(group.path)}
                           >
                             <MessageSquarePlus />
@@ -503,7 +516,7 @@ function SidebarContent({
                             <Button
                               size="icon-xs"
                               variant="ghost"
-                              aria-label="工作区操作"
+                              aria-label={t("shell.workspaceActions")}
                             >
                               <MoreHorizontal />
                             </Button>
@@ -515,7 +528,7 @@ function SidebarContent({
                                 onAction={() => openWorkspaceSession(group.path)}
                               >
                                 <MessageSquarePlus />
-                                在此新建会话
+                                {t("shell.newSessionHere")}
                               </DropdownMenuItem>
                               <DropdownMenuItem
                                 onAction={() =>
@@ -527,7 +540,7 @@ function SidebarContent({
                                 }
                               >
                                 <Settings />
-                                重命名
+                                {t("shell.rename")}
                               </DropdownMenuItem>
                               {group.summary?.registered ? (
                                 <>
@@ -539,7 +552,7 @@ function SidebarContent({
                                     }
                                   >
                                     <Archive />
-                                    移出登记
+                                    {t("shell.unregister")}
                                   </DropdownMenuItem>
                                 </>
                               ) : null}
@@ -566,10 +579,10 @@ function SidebarContent({
               {visible.length === 0 && !loading ? (
                 <p className="px-3 py-6 text-xs text-muted-foreground">
                   {text
-                    ? "没有匹配的会话"
+                    ? t("shell.emptySearch")
                     : archiveMode === "archived"
-                      ? "没有归档会话"
-                      : "还没有会话。点击「新建会话」选择一个 agent 开始。"}
+                      ? t("shell.emptyArchived")
+                      : t("shell.empty")}
                 </p>
               ) : null}
             </>
@@ -582,21 +595,21 @@ function SidebarContent({
         <NavLink
           to="/agents"
           icon={Bot}
-          label="Agents"
+          label={t("shell.navAgents")}
           active={pathname === "/agents"}
           onClick={onNavigate}
         />
         <NavLink
           to="/settings"
           icon={Settings}
-          label="设置"
+          label={t("shell.navSettings")}
           active={pathname === "/settings"}
           onClick={onNavigate}
         />
         <NavLink
           to="/about"
           icon={Info}
-          label="关于"
+          label={t("shell.navAbout")}
           active={pathname === "/about"}
           onClick={onNavigate}
         />
@@ -617,17 +630,15 @@ function SidebarContent({
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle>移出工作区登记？</DialogTitle>
-          <DialogDescription>
-            不会删除目录或会话；已有会话仍会按 cwd 自动发现。
-          </DialogDescription>
+          <DialogTitle>{t("shell.unregisterTitle")}</DialogTitle>
+          <DialogDescription>{t("shell.unregisterDescription")}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={() => setRemoving(null)}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button variant="destructive" onClick={() => void removeWorkspace()}>
-            移出
+            {t("shell.unregisterConfirm")}
           </Button>
         </DialogFooter>
       </Dialog>
@@ -646,13 +657,14 @@ function SessionRow({
   agentName: string;
   onNavigate: () => void;
 }) {
+  const { t, locale } = useI18n();
   return (
     <Link
       to="/sessions/$sessionId"
       params={{ sessionId: session.id }}
       onClick={onNavigate}
       className={cn(
-        "ml-4 flex flex-col gap-0.5 rounded-xl px-3 py-2 text-sm transition-colors",
+        "ms-4 flex flex-col gap-0.5 rounded-xl px-3 py-2 text-sm transition-colors",
         active
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
@@ -668,7 +680,7 @@ function SessionRow({
       <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="truncate">{agentName}</span>
         <span className="shrink-0">
-          {session.archivedAt ? "已归档" : relativeTime(session.updatedAt)}
+          {session.archivedAt ? t("shell.archived") : relativeTime(session.updatedAt, locale)}
         </span>
       </span>
     </Link>
@@ -686,41 +698,42 @@ function ViewMenu({
   onView: (view: ViewMode) => void;
   onArchive: (mode: ArchiveMode) => void;
 }) {
+  const { t } = useI18n();
   return (
     <DropdownMenuTrigger>
-      <Button size="icon-xs" variant="ghost" aria-label="视图选项">
+      <Button size="icon-xs" variant="ghost" aria-label={t("shell.view")}>
         <List />
       </Button>
       <DropdownMenu>
-        <DropdownMenuLabel>视图</DropdownMenuLabel>
+        <DropdownMenuLabel>{t("shell.view")}</DropdownMenuLabel>
         <DropdownMenuItem onAction={() => onView("grouped")}>
           <Folder />
-          按工作区分组
-          {view === "grouped" ? <Check className="ml-auto" /> : null}
+          {t("shell.viewGrouped")}
+          {view === "grouped" ? <Check className="ms-auto" /> : null}
         </DropdownMenuItem>
         <DropdownMenuItem onAction={() => onView("tree")}>
           <Folder />
-          按工作区树
-          {view === "tree" ? <Check className="ml-auto" /> : null}
+          {t("shell.viewTree")}
+          {view === "tree" ? <Check className="ms-auto" /> : null}
         </DropdownMenuItem>
         <DropdownMenuItem onAction={() => onView("flat")}>
           <List />
-          平铺
-          {view === "flat" ? <Check className="ml-auto" /> : null}
+          {t("shell.viewFlat")}
+          {view === "flat" ? <Check className="ms-auto" /> : null}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>归档</DropdownMenuLabel>
+        <DropdownMenuLabel>{t("shell.archive")}</DropdownMenuLabel>
         <DropdownMenuItem onAction={() => onArchive("active")}>
-          隐藏归档
-          {archiveMode === "active" ? <Check className="ml-auto" /> : null}
+          {t("shell.hideArchived")}
+          {archiveMode === "active" ? <Check className="ms-auto" /> : null}
         </DropdownMenuItem>
         <DropdownMenuItem onAction={() => onArchive("all")}>
-          显示全部
-          {archiveMode === "all" ? <Check className="ml-auto" /> : null}
+          {t("shell.showAll")}
+          {archiveMode === "all" ? <Check className="ms-auto" /> : null}
         </DropdownMenuItem>
         <DropdownMenuItem onAction={() => onArchive("archived")}>
-          仅归档
-          {archiveMode === "archived" ? <Check className="ml-auto" /> : null}
+          {t("shell.onlyArchived")}
+          {archiveMode === "archived" ? <Check className="ms-auto" /> : null}
         </DropdownMenuItem>
       </DropdownMenu>
     </DropdownMenuTrigger>
@@ -758,11 +771,12 @@ function NavLink({
 }
 
 function ConnectionStatus({ status }: { status: "connecting" | "open" | "closed" }) {
+  const { t } = useI18n();
   if (status === "open") {
     return (
       <Badge variant="secondary" className="gap-1">
         <Wifi data-icon="inline-start" className="text-emerald-600" />
-        已连接
+        {t("shell.connected")}
       </Badge>
     );
   }
@@ -770,14 +784,14 @@ function ConnectionStatus({ status }: { status: "connecting" | "open" | "closed"
     return (
       <Badge variant="outline" className="gap-1">
         <Spinner className="size-3" />
-        连接中
+        {t("shell.connecting")}
       </Badge>
     );
   }
   return (
     <Badge variant="outline" className="gap-1 text-destructive">
       <WifiOff data-icon="inline-start" />
-      已断开
+      {t("shell.disconnected")}
     </Badge>
   );
 }

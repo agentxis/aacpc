@@ -1,3 +1,4 @@
+import { translate } from "@aacpc/components";
 import type {
   AgentSessionView,
   AgentStatsView,
@@ -25,7 +26,7 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
-  if (!token) throw new ApiError("缺少访问令牌，请通过 AACPC 打印的地址访问", 401);
+  if (!token) throw new ApiError(translate("common.missingToken"), 401);
 
   const headers = new Headers(init.headers);
   headers.set("X-AACPC-Token", token);
@@ -35,7 +36,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
-    let message = `请求失败 (${response.status})`;
+    let message = translate("common.requestFailed", { status: response.status });
     try {
       const body = (await response.json()) as { message?: string };
       if (body.message) message = body.message;
