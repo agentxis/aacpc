@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FolderOpen } from "lucide-react";
 
-import { AcpCwdPicker } from "@aacpc/components";
+import { AcpCwdPicker, useI18n } from "@aacpc/components";
 import { Button } from "@aacpc/components/ui/button";
 import {
   Dialog,
@@ -32,6 +32,7 @@ export function WorkspaceDialog({
   onOpenChange,
   onSubmit,
 }: WorkspaceDialogProps) {
+  const { t } = useI18n();
   const [path, setPath] = useState(initialPath);
   const [name, setName] = useState(initialName);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -58,20 +59,25 @@ export function WorkspaceDialog({
     <>
       <Dialog isOpen={open} onOpenChange={onOpenChange}>
         <DialogHeader>
-          <DialogTitle>{mode === "create" ? "新建工作区" : "重命名工作区"}</DialogTitle>
+          <DialogTitle>
+            {mode === "create"
+              ? t("workspaceDialog.createTitle")
+              : t("workspaceDialog.renameTitle")}
+          </DialogTitle>
           <DialogDescription>
             {mode === "create"
-              ? "登记一个目录；会话按 cwd 自动归入工作区。"
-              : "只修改显示名称，不移动目录与会话。"}
+              ? t("workspaceDialog.createDescription")
+              : t("workspaceDialog.renameDescription")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
           {mode === "create" ? (
             <Field>
-              <FieldLabel>目录</FieldLabel>
+              <FieldLabel>{t("workspaceDialog.directory")}</FieldLabel>
               <div className="flex gap-2">
                 <Input
+                  dir="ltr"
                   value={path}
                   onChange={(event) => setPath(event.target.value)}
                   placeholder="~/workspace/project"
@@ -79,22 +85,25 @@ export function WorkspaceDialog({
                 />
                 <Button variant="outline" onClick={() => setPickerOpen(true)}>
                   <FolderOpen data-icon="inline-start" />
-                  浏览
+                  {t("common.browse")}
                 </Button>
               </div>
             </Field>
           ) : (
-            <div className="rounded-lg border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground">
+            <div
+              dir="ltr"
+              className="rounded-lg border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground"
+            >
               {path}
             </div>
           )}
 
           <Field>
-            <FieldLabel>名称</FieldLabel>
+            <FieldLabel>{t("workspaceDialog.name")}</FieldLabel>
             <Input
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="留空取目录名"
+              placeholder={t("workspaceDialog.namePlaceholder")}
               onKeyDown={(event) => {
                 if (event.key === "Enter") void submit();
               }}
@@ -104,13 +113,13 @@ export function WorkspaceDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button
             onClick={() => void submit()}
             isDisabled={saving || !path.trim()}
           >
-            {saving ? "保存中…" : "保存"}
+            {saving ? t("common.saving") : t("common.save")}
           </Button>
         </DialogFooter>
       </Dialog>

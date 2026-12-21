@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
 import { ExternalLink, MessageCircleQuestion } from "lucide-react";
 
+import { useI18n } from "../../i18n";
+
 import { Button } from "../ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "../ui/card";
 import { Field, FieldLabel } from "../ui/field";
@@ -48,6 +50,7 @@ export interface AcpElicitationCardProps {
 
 /** 在对话流中渲染 Elicitation 表单，不阻塞会话切换。 */
 export function AcpElicitationCard({ request, onReply }: AcpElicitationCardProps) {
+  const { t } = useI18n();
   const properties = request.requestedSchema?.properties ?? {};
   const required = new Set(request.requestedSchema?.required ?? []);
   const isUrl = Boolean(request.url);
@@ -83,7 +86,7 @@ export function AcpElicitationCard({ request, onReply }: AcpElicitationCardProps
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-sm">
           <MessageCircleQuestion className="size-4 text-primary" />
-          需要你的选择
+          {t("acp.elicitation.title")}
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -95,7 +98,7 @@ export function AcpElicitationCard({ request, onReply }: AcpElicitationCardProps
             rel="noreferrer"
             className="flex items-center gap-1 text-sm text-primary underline underline-offset-4"
           >
-            打开授权页面
+            {t("acp.elicitation.openUrl")}
             <ExternalLink className="size-3.5" />
           </a>
         ) : (
@@ -118,15 +121,17 @@ export function AcpElicitationCard({ request, onReply }: AcpElicitationCardProps
       </CardContent>
       <CardFooter className="flex flex-wrap justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={() => onReply(request.id, "cancel")}>
-          取消
+          {t("common.cancel")}
         </Button>
         <Button variant="outline" size="sm" onClick={() => onReply(request.id, "decline")}>
-          拒绝
+          {t("common.decline")}
         </Button>
         {isUrl ? (
-          <Button size="sm" onClick={() => onReply(request.id, "accept")}>我已完成</Button>
+          <Button size="sm" onClick={() => onReply(request.id, "accept")}>
+            {t("acp.elicitation.done")}
+          </Button>
         ) : (
-          <Button size="sm" onClick={submit}>提交</Button>
+          <Button size="sm" onClick={submit}>{t("common.submit")}</Button>
         )}
       </CardFooter>
     </Card>
@@ -148,6 +153,7 @@ function ElicitationField({
   invalid?: boolean;
   onChange: (value: unknown) => void;
 }) {
+  const { t } = useI18n();
   const id = useId();
   const label = (property.title || name) + (required ? " *" : "");
   const choices = property.oneOf?.length
@@ -170,7 +176,7 @@ function ElicitationField({
           onSelectionChange={(key) => onChange(String(key))}
           aria-invalid={invalid}
           aria-label={label}
-          placeholder="请选择"
+          placeholder={t("common.choose")}
         >
           <SelectTrigger id={id} aria-labelledby={id + "-label"}>
             <SelectValue />

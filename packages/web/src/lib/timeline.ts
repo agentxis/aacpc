@@ -5,6 +5,7 @@ import type {
   ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
 
+import { translate } from "@aacpc/components";
 import type { ServerEvent } from "@aacpc/protocol";
 
 export interface ToolCallView {
@@ -207,7 +208,7 @@ export function normalizeEvents(
             const message =
               (update as unknown as { message?: string }).message ??
               (update as unknown as { text?: string }).text ??
-              "提示";
+              translate("acp.chat.notice");
             push({
               kind: "notice",
               id: `notice-${event.seq}`,
@@ -253,7 +254,7 @@ function textOf(block: ContentBlock | undefined): string {
 function emptyTool(toolCallId: string): ToolCallView {
   return {
     toolCallId,
-    title: "工具调用",
+    title: translate("acp.chat.toolCall"),
     kind: "other",
     status: "pending",
     content: [],
@@ -273,7 +274,7 @@ function toToolView(tool: {
 }): ToolCallView {
   return {
     toolCallId: tool.toolCallId,
-    title: tool.title ?? "工具调用",
+    title: tool.title ?? translate("acp.chat.toolCall"),
     name: tool.name ?? undefined,
     kind: tool.kind ?? "other",
     status: normalizeStatus(tool.status ?? "pending"),

@@ -8,6 +8,7 @@ import { dataPaths } from "./paths.js";
 export function defaultAppConfig(): AppConfig {
   return {
     version: 1,
+    language: "auto",
     theme: "system",
     defaultCwd: homedir(),
     defaultAgentId: "",
@@ -57,6 +58,9 @@ function normalizeAppConfig(value: Partial<AppConfig>): AppConfig {
     merged.defaultPermission = "ask";
   }
   if (!["system", "light", "dark"].includes(merged.theme)) merged.theme = "system";
+  if (!["auto", "ar", "zh", "en", "fr", "ru", "es"].includes(merged.language)) {
+    merged.language = "auto";
+  }
   if (typeof merged.defaultAgentId !== "string") merged.defaultAgentId = "";
   if (typeof merged.defaultModel !== "string") merged.defaultModel = "";
   if (typeof merged.defaultCwd !== "string" || !merged.defaultCwd.trim()) {

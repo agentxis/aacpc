@@ -8,6 +8,9 @@ All notable changes to AACPC are documented here. The format follows
 
 ### Added
 
+- Web UI localization for the six official UN languages (Arabic, Chinese, English, French, Russian and Spanish),
+  including Arabic RTL support, a `language` preference (`auto` + six locales) in Settings persisted in `config.json`,
+  and `I18nProvider` / `useI18n` exports from `@aacpc/components` for shared ACP components.
 - GitHub Pages deployment workflow for `site/`, keeping the custom domain `aacpc.agentxis.com`.
 
 ## [0.1.2] - 2026-12-18

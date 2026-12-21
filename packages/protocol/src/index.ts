@@ -58,8 +58,11 @@ export interface AgentView extends AgentConfig {
 
 export type DefaultPermissionPolicy = "ask" | "allow" | "deny";
 
+export type AppLanguage = "auto" | "ar" | "zh" | "en" | "fr" | "ru" | "es";
+
 export interface AppConfig {
   version: 1;
+  language: AppLanguage;
   theme: "system" | "light" | "dark";
   defaultCwd: string;
   defaultAgentId: string;
