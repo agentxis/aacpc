@@ -6,6 +6,8 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-21
+
 ### Added
 
 - Web UI localization for the six official UN languages (Arabic, Chinese, English, French, Russian and Spanish),
