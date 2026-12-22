@@ -71,7 +71,22 @@ describe("AcpConnection", () => {
     expect(updates.some((item) => item.update.sessionUpdate === "agent_message_chunk")).toBe(true);
 
     await connection.setMode(created.sessionId, "plan");
-    await connection.setConfigOption(created.sessionId, "model", "other-model");
+    const configOptions = await connection.setConfigOption(
+      created.sessionId,
+      "model",
+      "other-model",
+    );
+    expect(configOptions?.map((option) => option.id)).toEqual([
+      "model",
+      "reasoning_effort",
+      "context_window",
+    ]);
+    const modelOptions = await connection.setModel(created.sessionId, "other-model");
+    expect(modelOptions?.map((option) => option.id)).toEqual([
+      "model",
+      "reasoning_effort",
+      "context_window",
+    ]);
     await connection.authenticate("noop");
     await connection.closeSession(created.sessionId);
   });
