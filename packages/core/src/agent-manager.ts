@@ -321,11 +321,15 @@ export class AgentManager {
     const created = await connection.newSession(cwd);
     const sessionId = created.sessionId;
     const config = this.agentsStore.get(input.agentName);
+    let configOptions = created.configOptions ?? undefined;
 
     const mode = input.mode || config?.defaultMode;
     if (mode) await connection.setMode(sessionId, mode).catch(() => undefined);
     const model = input.model || this.options.getDefaultModel?.() || config?.defaultModel;
-    if (model) await connection.setModel(sessionId, model).catch(() => undefined);
+    if (model) {
+      const updatedOptions = await connection.setModel(sessionId, model).catch(() => undefined);
+      if (updatedOptions !== undefined) configOptions = updatedOptions;
+    }
 
     const now = new Date().toISOString();
     const session: SessionState = {
@@ -337,7 +341,7 @@ export class AgentManager {
       mode,
       model,
       modes: created.modes ?? undefined,
-      configOptions: created.configOptions ?? undefined,
+      configOptions,
       createdAt: now,
       updatedAt: now,
       events: [],
@@ -542,8 +546,10 @@ export class AgentManager {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
-    await connection.setModel(sessionId, modelId);
-    return this.updateStatus(sessionId, { model: modelId })!;
+    const configOptions = await connection.setModel(sessionId, modelId);
+    const patch: Partial<SessionState> = { model: modelId };
+    if (configOptions !== undefined) patch.configOptions = configOptions;
+    return this.updateStatus(sessionId, patch)!;
   }
 
   async setConfigOption(
@@ -554,10 +560,14 @@ export class AgentManager {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
-    await connection.setConfigOption(sessionId, configId, value);
-    const configOptions = (session.configOptions || []).map((option) =>
-      option.id === configId ? ({ ...option, currentValue: value } as typeof option) : option,
-    );
+    const returned = await connection.setConfigOption(sessionId, configId, value);
+    const latest = this.sessions.get(sessionId);
+    if (!latest) throw new Error("会话不存在");
+    const configOptions =
+      returned ??
+      (latest.configOptions || []).map((option) =>
+        option.id === configId ? ({ ...option, currentValue: value } as typeof option) : option,
+      );
     return this.updateStatus(sessionId, { configOptions })!;
   }
 

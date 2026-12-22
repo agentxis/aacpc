@@ -21,7 +21,7 @@ const DEFAULT_MODES = {
 };
 
 function configOptions(currentValue = "mock-model") {
-  return [
+  const options = [
     {
       id: "model",
       name: "Model",
@@ -33,6 +33,32 @@ function configOptions(currentValue = "mock-model") {
       ],
     },
   ];
+  if (currentValue === "other-model") {
+    options.push(
+      {
+        id: "reasoning_effort",
+        name: "Reasoning Effort",
+        type: "select",
+        currentValue: "medium",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+      {
+        id: "context_window",
+        name: "Context Window",
+        type: "select",
+        currentValue: "200k",
+        options: [
+          { value: "200k", name: "200K" },
+          { value: "1m", name: "1M" },
+        ],
+      },
+    );
+  }
+  return options;
 }
 
 function textOfPrompt(params) {
@@ -206,7 +232,10 @@ const app = agent({ name: "mock-agent" })
   .onRequest(methods.agent.session.setConfigOption, async ({ params }) => {
     const session = sessions.get(params.sessionId);
     if (session) session.configValue = params.value;
-    return {};
+    if (params.configId === "model") {
+      return { configOptions: configOptions(String(params.value)) };
+    }
+    return { configOptions: configOptions() };
   })
   .onNotification(methods.agent.session.cancel, async ({ params }) => {
     const session = sessions.get(params.sessionId);

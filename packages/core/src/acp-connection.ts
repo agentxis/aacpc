@@ -21,6 +21,7 @@ import {
   type ReleaseTerminalRequest,
   type RequestPermissionRequest,
   type SessionNotification,
+  type SetSessionConfigOptionResponse,
   type TerminalOutputRequest,
   type WaitForTerminalExitRequest,
   type WriteTextFileRequest,
@@ -265,16 +266,27 @@ export class AcpConnection {
     await this.conn.agent.request(methods.agent.session.setMode, { sessionId, modeId });
   }
 
-  async setConfigOption(sessionId: string, configId: string, value: string | boolean): Promise<void> {
-    await this.conn.agent.request(methods.agent.session.setConfigOption, {
-      sessionId,
-      configId,
-      value,
-    });
+  async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string | boolean,
+  ): Promise<SetSessionConfigOptionResponse["configOptions"] | undefined> {
+    const response = await this.conn.agent.request<SetSessionConfigOptionResponse>(
+      methods.agent.session.setConfigOption,
+      {
+        sessionId,
+        configId,
+        value,
+      },
+    );
+    return Array.isArray(response?.configOptions) ? response.configOptions : undefined;
   }
 
-  async setModel(sessionId: string, modelId: string): Promise<void> {
-    await this.setConfigOption(sessionId, "model", modelId);
+  async setModel(
+    sessionId: string,
+    modelId: string,
+  ): Promise<SetSessionConfigOptionResponse["configOptions"] | undefined> {
+    return this.setConfigOption(sessionId, "model", modelId);
   }
 
   async closeSession(sessionId: string): Promise<void> {

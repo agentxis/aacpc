@@ -70,6 +70,52 @@ describe("AgentManager", () => {
     expect(manager.stats()).toEqual([{ agentName: "mock", sessions: 1, running: 0 }]);
   });
 
+  it("applies configOptions returned by session/set_config_option", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    expect(session.configOptions?.map((option) => option.id)).toEqual(["model"]);
+
+    const updated = await manager.setConfigOption(session.id, "model", "other-model");
+    expect(updated.configOptions?.map((option) => option.id)).toEqual([
+      "model",
+      "reasoning_effort",
+      "context_window",
+    ]);
+    expect(manager.getSession(session.id)?.configOptions?.map((option) => option.id)).toEqual([
+      "model",
+      "reasoning_effort",
+      "context_window",
+    ]);
+  });
+
+  it("applies configOptions returned when setModel switches model", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+
+    const updated = await manager.setModel(session.id, "other-model");
+    expect(updated.model).toBe("other-model");
+    expect(updated.configOptions?.map((option) => option.id)).toEqual([
+      "model",
+      "reasoning_effort",
+      "context_window",
+    ]);
+  });
+
+  it("applies configOptions returned when newSession specifies a model", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({
+      agentName: "mock",
+      cwd,
+      model: "other-model",
+    });
+    expect(session.model).toBe("other-model");
+    expect(session.configOptions?.map((option) => option.id)).toEqual([
+      "model",
+      "reasoning_effort",
+      "context_window",
+    ]);
+  });
+
   it("rejects empty prompts and concurrent prompts", async () => {
     const { manager, cwd } = createManager();
     const session = await manager.newSession({ agentName: "mock", cwd });
