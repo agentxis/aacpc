@@ -6,6 +6,14 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-22
+
+### Fixed
+
+- Sync `configOptions` from the `session/set_config_option` response so options returned by the agent (such as
+  `reasoning_effort` and `context_window`) appear immediately after switching models or creating a session with a
+  specified model, without waiting for a later `config_option_update` notification.
+
 ## [0.1.3] - 2026-12-21
 
 ### Added
