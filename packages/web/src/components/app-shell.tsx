@@ -59,6 +59,7 @@ import { api } from "@/lib/api";
 import { basename, relativeTime, truncate } from "@/lib/format";
 import { clearToken, getToken } from "@/lib/token";
 import { onServerEvent, startWs, wsStatusAtom } from "@/lib/ws";
+import { AacpcLogo } from "./aacpc-logo";
 import { WorkspaceDialog } from "./workspace-dialog";
 
 export function AppShell() {
@@ -171,7 +172,7 @@ export function AppShell() {
           >
             <Menu />
           </Button>
-          <span className="text-sm font-medium">AACPC</span>
+          <AacpcLogo className="h-5 w-auto" />
           <ConnectionStatus status={wsStatus} />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
@@ -360,10 +361,7 @@ function SidebarContent({
     <div className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-14 items-center justify-between gap-2 border-b px-4">
         <Link to="/" onClick={onNavigate} className="flex items-center gap-2">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-xs font-bold text-primary-foreground">
-            A
-          </span>
-          <span className="font-heading text-sm font-semibold">AACPC</span>
+          <AacpcLogo className="h-6 w-auto" />
         </Link>
         <ConnectionStatus status={wsStatus} />
       </div>
