@@ -6,6 +6,12 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-23
+
+### Changed
+
+- Web app and website now use the compact interlocked AACPC ligature logo, rendered with the current text color so it adapts to light and dark themes. The site and web favicons use the geometric "A" glyph from the new mark.
+
 ## [0.1.4] - 2026-12-22
 
 ### Fixed
