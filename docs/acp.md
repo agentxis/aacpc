@@ -15,7 +15,7 @@ ACP v2 仍是 Preview，本版不实现。
 | `session/close` | C→A | 关闭会话时释放 ACP 会话（失败不阻塞本地关闭） |
 | `session/prompt` | C→A | 文本 blocks；等待 stopReason |
 | `session/cancel` | C→A 通知 | 停止按钮 |
-| `session/update` | A→C 通知 | 时间线 + sessions.json + WS |
+| `session/update` | A→C 通知 | 时间线 + aacpc.db（session_event） + WS |
 | `session/request_permission` | A→C | 对话流内联权限卡片；返回 selected/cancelled；默认权限策略可自动处理 |
 | `fs/read_text_file` | A→C | 读取，支持 line/limit |
 | `fs/write_text_file` | A→C | 写文件 + mkdir |

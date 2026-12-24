@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ describe("WorkspaceStore", () => {
     expect(normalizeWorkspacePath("/tmp/../tmp")).toBe("/tmp");
   });
 
-  it("registers workspaces, merges session-derived paths and counts archives", () => {
+  it("registers workspaces, merges session-derived paths and counts archives", async () => {
     const dataDir = tempDir();
     const project = join(tempDir(), "project");
     const other = join(tempDir(), "other");
@@ -31,7 +31,7 @@ describe("WorkspaceStore", () => {
     mkdirSync(other);
     const sessions = new SessionStore(dataDir);
     const now = new Date().toISOString();
-    sessions.upsert({
+    await sessions.upsert({
       id: "a",
       name: "a",
       agentName: "mock",
@@ -39,9 +39,8 @@ describe("WorkspaceStore", () => {
       status: "OPEN",
       createdAt: now,
       updatedAt: now,
-      events: [],
     });
-    sessions.upsert({
+    await sessions.upsert({
       id: "b",
       name: "b",
       agentName: "mock",
@@ -50,9 +49,8 @@ describe("WorkspaceStore", () => {
       archivedAt: now,
       createdAt: now,
       updatedAt: now,
-      events: [],
     });
-    sessions.upsert({
+    await sessions.upsert({
       id: "c",
       name: "c",
       agentName: "mock",
@@ -60,25 +58,49 @@ describe("WorkspaceStore", () => {
       status: "OPEN",
       createdAt: now,
       updatedAt: now,
-      events: [],
     });
     const workspaces = new WorkspaceStore(dataDir, sessions);
-    const created = workspaces.create(project, "我的项目");
+    const created = await workspaces.create(project, "我的项目");
     expect(created.registered).toBe(true);
     expect(created.name).toBe("我的项目");
     expect(created.sessionCount).toBe(1);
     expect(created.archivedCount).toBe(1);
-    const derived = workspaces.list().find((item) => item.path === other)!;
+    const derived = (await workspaces.list()).find((item) => item.path === other)!;
     expect(derived.registered).toBe(false);
-    expect(workspaces.remove(project)).toEqual({ ok: true });
-    expect(workspaces.list().find((item) => item.path === project)?.registered).toBe(false);
+    expect(await workspaces.remove(project)).toEqual({ ok: true });
+    expect((await workspaces.list()).find((item) => item.path === project)?.registered).toBe(false);
+    await sessions.close();
   });
 
-  it("rejects non-directory workspaces", () => {
+  it("rejects non-directory workspaces", async () => {
     const dataDir = tempDir();
-    const workspaces = new WorkspaceStore(dataDir, new SessionStore(dataDir));
+    const sessions = new SessionStore(dataDir);
+    const workspaces = new WorkspaceStore(dataDir, sessions);
+    await sessions.ready;
     const missing = join(dataDir, "missing");
-    expect(() => workspaces.create(missing)).toThrow("路径不存在");
-    expect(() => workspaces.create(join(dataDir, "not-a-dir"))).toThrow();
+    await expect(workspaces.create(missing)).rejects.toThrow("路径不存在");
+    writeFileSync(join(dataDir, "not-a-dir"), "x");
+    await expect(workspaces.create(join(dataDir, "not-a-dir"))).rejects.toThrow();
+    await sessions.close();
+  });
+
+  it("migrates workspaces.json once", async () => {
+    const dataDir = tempDir();
+    const project = join(tempDir(), "project");
+    mkdirSync(project);
+    writeFileSync(
+      join(dataDir, "workspaces.json"),
+      JSON.stringify([{ path: project, name: "Legacy", createdAt: "2026-01-01T00:00:00.000Z" }]),
+    );
+    const sessions = new SessionStore(dataDir);
+    const workspaces = new WorkspaceStore(dataDir, sessions);
+    const list = await workspaces.list();
+    expect(list.find((item) => item.path === project)?.name).toBe("Legacy");
+    expect(list.find((item) => item.path === project)?.registered).toBe(true);
+    await sessions.close();
+    const reopenedSessions = new SessionStore(dataDir);
+    const reopened = new WorkspaceStore(dataDir, reopenedSessions);
+    expect((await reopened.list()).find((item) => item.path === project)?.name).toBe("Legacy");
+    await reopenedSessions.close();
   });
 });

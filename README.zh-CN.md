@@ -121,10 +121,11 @@ aacpc --version
 ~/.aacpc/
 ├── config.json     # 语言、主题、默认工作目录/agent/模型/权限、UI 偏好
 ├── agents.json     # agent 命令、参数、环境变量与默认值
-├── sessions.json   # 会话元数据与事件历史
-├── workspaces.json # 已登记工作区
+├── aacpc.db        # SQLite：会话、事件历史、工作区、kv
 └── logs/
 ```
+
+旧版 `sessions.json` / `workspaces.json` 会在首次启动时自动迁移，并保留为 `.bak-<时间戳>` 备份。
 
 首次启动只预置 **OpenCode** 一个 agent；更多 agent 可在 UI 的「Agent 仓库」中添加。AACPC 不会自动安装二进制。
 

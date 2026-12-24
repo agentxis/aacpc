@@ -78,6 +78,10 @@ export interface AcpChatViewProps {
   prompting: boolean;
   showThoughts?: boolean;
   defaultToolExpanded?: boolean;
+  /** 是否还有更早的历史事件可加载。 */
+  hasMore?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
   onAnswerPermission: (requestId: string, optionId: string | null) => void;
   onAnswerElicitation?: (
     requestId: string,
@@ -93,6 +97,9 @@ export function AcpChatView({
   prompting,
   showThoughts = true,
   defaultToolExpanded = false,
+  hasMore = false,
+  loadingOlder = false,
+  onLoadOlder,
   onAnswerPermission,
   onAnswerElicitation,
 }: AcpChatViewProps) {
@@ -103,8 +110,19 @@ export function AcpChatView({
   return (
     <MessageScrollerProvider autoScroll>
       <MessageScroller>
-        <MessageScrollerViewport>
+        <MessageScrollerViewport
+          onScroll={(event) => {
+            if (!hasMore || loadingOlder) return;
+            if (event.currentTarget.scrollTop <= 80) onLoadOlder?.();
+          }}
+        >
           <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-6">
+            {loadingOlder ? (
+              <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Spinner className="size-3" />
+                {t("acp.chat.loadingOlder")}
+              </div>
+            ) : null}
             {items.length === 0 && !prompting ? (
               <Empty className="border-0">
                 <EmptyHeader>

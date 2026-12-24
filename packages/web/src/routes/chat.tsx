@@ -69,7 +69,7 @@ import { SessionImportDialog } from "@/components/session-import-dialog";
 
 export function ChatPage() {
   const params = useParams({ strict: false }) as { sessionId?: string };
-  if (params.sessionId) return <SessionView sessionId={params.sessionId} />;
+  if (params.sessionId) return <SessionView key={params.sessionId} sessionId={params.sessionId} />;
   return <NewSessionView />;
 }
 
@@ -507,6 +507,9 @@ function SessionView({ sessionId }: { sessionId: string }) {
             prompting={stream.prompting}
             showThoughts={bootstrap.data?.config.showThoughts ?? true}
             defaultToolExpanded={bootstrap.data?.config.showToolOutput ?? false}
+            hasMore={stream.hasMore}
+            loadingOlder={stream.loadingOlder}
+            onLoadOlder={() => void stream.loadOlder()}
             onAnswerPermission={(requestId, optionId) =>
               answer.mutate({ requestId, optionId })
             }

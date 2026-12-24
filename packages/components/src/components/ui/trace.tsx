@@ -84,8 +84,15 @@ function TraceDescription({
   )
 }
 
+const TraceCollapsibleContext = React.createContext<{ expanded: boolean }>({
+  expanded: true,
+})
+
 function TraceCollapsible({
   className,
+  defaultExpanded = false,
+  isExpanded,
+  onExpandedChange,
   ...props
 }: Omit<React.ComponentProps<typeof Collapsible>, "isExpanded" | "className"> &
   (
@@ -98,13 +105,23 @@ function TraceCollapsible({
       }
   ) & {
     className?: string
+    defaultExpanded?: boolean
   }) {
+  const [uncontrolled, setUncontrolled] = React.useState(defaultExpanded)
+  const expanded = isExpanded ?? uncontrolled
   return (
-    <Collapsible
-      data-slot="trace-collapsible"
-      className={cn("flex w-full min-w-0 flex-col", className)}
-      {...props}
-    />
+    <TraceCollapsibleContext.Provider value={{ expanded }}>
+      <Collapsible
+        data-slot="trace-collapsible"
+        className={cn("flex w-full min-w-0 flex-col", className)}
+        isExpanded={expanded}
+        onExpandedChange={(next) => {
+          if (isExpanded === undefined) setUncontrolled(next)
+          onExpandedChange?.(next)
+        }}
+        {...props}
+      />
+    </TraceCollapsibleContext.Provider>
   )
 }
 
@@ -146,6 +163,8 @@ function TraceCollapsibleContent({
   className?: string
   children?: React.ReactNode
 }) {
+  const { expanded } = React.useContext(TraceCollapsibleContext)
+  if (!expanded) return null
   return (
     <CollapsibleContent
       data-slot="trace-collapsible-content"
