@@ -1,6 +1,6 @@
 {
   "name": "@aacpc/core",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": false,
   "description": "AACPC core: ACP connections, agent registry, sessions, workspaces",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@aacpc/components",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": false,
   "description": "AACPC UI components — shadcn/ui (aria-maia)",
   "type": "module",
