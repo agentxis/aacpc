@@ -128,10 +128,11 @@ Data layout:
 ~/.aacpc/
 ├── config.json     # language, theme, default cwd/agent/model/permission, UI preferences
 ├── agents.json     # agent commands, args, env and defaults
-├── sessions.json   # session metadata and event history
-├── workspaces.json # registered workspaces
+├── aacpc.db        # SQLite: sessions, event history, workspaces, kv
 └── logs/
 ```
+
+Older `sessions.json` / `workspaces.json` data is imported once and kept as a `.bak-<timestamp>` backup.
 
 The first run seeds **OpenCode** as the only default agent. More agents can be added from the **Agent registry** in
 the UI; AACPC never installs binaries automatically.

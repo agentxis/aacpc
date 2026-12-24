@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 
+import fastifyCompress from "@fastify/compress";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -15,7 +16,7 @@ import {
   type AgentInfo as CoreAgentInfo,
   type PermissionRequest as CorePermissionRequest,
   type SessionEvent as CoreSessionEvent,
-  type SessionState as CoreSessionState,
+  type SessionRecord as CoreSessionRecord,
 } from "@aacpc/core";
 
 import type {
@@ -103,7 +104,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return;
     }
     if (method === "session.status") {
-      const payload = data as { session: CoreSessionState };
+      const payload = data as { session: CoreSessionRecord };
       broadcast({
         type: "session.meta",
         sessionId: payload.session.id,
@@ -175,12 +176,15 @@ const manager = new AgentManager({
     },
   });
 
+  await manager.ready();
+
   const app = Fastify({
     logger: false,
     bodyLimit: 20 * 1024 * 1024,
     trustProxy: false,
   });
 
+  await app.register(fastifyCompress, { global: true, threshold: 1024 });
   await app.register(fastifyWebsocket);
   const embedded = embeddedWebAssets();
   if (!embedded) {
@@ -228,7 +232,7 @@ const manager = new AgentManager({
     version: AACPC_VERSION,
     config: configStore.read(),
     agents: manager.listAgents().map(toAgentView),
-    sessions: manager.listSessions().map(toSessionMeta),
+    sessions: (await manager.listSessions()).map(toSessionListItem),
     dataDir,
   }));
 
@@ -283,7 +287,7 @@ const manager = new AgentManager({
         key,
         toAgentConfig({ ...merged, name: merged.name }),
       );
-      if (key !== id) manager.removeConfig(id);
+      if (key !== id) await manager.removeConfig(id);
       return reply.send(toAgentView(agent));
     } catch (error) {
       return reply.code(400).send({
@@ -295,7 +299,7 @@ const manager = new AgentManager({
 
   app.delete("/api/agents/:id", async (request) => {
     const { id } = request.params as { id: string };
-    return { ok: manager.removeConfig(id) };
+    return { ok: await manager.removeConfig(id) };
   });
 
   app.get("/api/agents/:id/test", async (request, reply) => {
@@ -337,7 +341,7 @@ const manager = new AgentManager({
     return manager.authenticate(id, parsed.data.methodId);
   });
 
-  app.get("/api/sessions", async () => manager.listSessions().map(toSessionMeta));
+  app.get("/api/sessions", async () => (await manager.listSessions()).map(toSessionListItem));
 
   app.post("/api/sessions", async (request, reply) => {
     const parsed = z
@@ -398,7 +402,7 @@ const manager = new AgentManager({
 
   app.get("/api/sessions/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const session = manager.getSession(id);
+    const session = await manager.getSession(id);
     if (!session) return reply.code(404).send({ code: "not_found", message: "会话不存在" });
     return reply.send({
       session: toSessionMeta(session),
@@ -428,19 +432,44 @@ const manager = new AgentManager({
 
   app.get("/api/sessions/:id/events", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const query = request.query as { since?: string };
-    const since = Number(query.since ?? 0);
-    if (!Number.isFinite(since)) {
+    const query = request.query as {
+      since?: string;
+      before?: string;
+      limit?: string;
+      maxBytes?: string;
+    };
+    const parseOptionalNumber = (raw: string | undefined, name: string): number | undefined | null => {
+      if (raw === undefined || raw === "") return undefined;
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return null;
+      void name;
+      return value;
+    };
+    const since = parseOptionalNumber(query.since, "since");
+    if (since === null) {
       return reply.code(400).send({ code: "invalid_input", message: "since 无效" });
     }
-    const session = manager.getSession(id);
-    if (!session) return reply.send([]);
-    return reply.send(
-      session.events
-        .filter((event) => event.seq > since)
+    const before = parseOptionalNumber(query.before, "before");
+    if (before === null || before === undefined && query.before !== undefined) {
+      return reply.code(400).send({ code: "invalid_input", message: "before 无效" });
+    }
+    const limit = parseOptionalNumber(query.limit, "limit");
+    if (limit === null) {
+      return reply.code(400).send({ code: "invalid_input", message: "limit 无效" });
+    }
+    const maxBytes = parseOptionalNumber(query.maxBytes, "maxBytes");
+    if (maxBytes === null) {
+      return reply.code(400).send({ code: "invalid_input", message: "maxBytes 无效" });
+    }
+    const page = await manager.getEvents(id, { since, before, limit, maxBytes });
+    return reply.send({
+      events: page.events
         .map((event) => toServerEvent(event, id))
         .filter((event): event is ServerEvent => Boolean(event)),
-    );
+      hasMore: page.hasMore,
+      oldestSeq: page.oldestSeq,
+      newestSeq: page.newestSeq,
+    });
   });
 
   app.post("/api/sessions/:id/prompt", async (request, reply) => {
@@ -512,14 +541,14 @@ const manager = new AgentManager({
 
   app.post("/api/sessions/:id/auth", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const session = manager.getSession(id);
+    const session = await manager.getSession(id);
     if (!session) return reply.code(404).send({ code: "not_found", message: "会话不存在" });
     const parsed = z.object({ methodId: z.string().min(1) }).safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ code: "invalid_input", message: "认证方式无效" });
     }
     await manager.authenticate(session.agentName, parsed.data.methodId);
-    return reply.send(toSessionMeta(manager.getSession(id) ?? session));
+    return reply.send(toSessionMeta((await manager.getSession(id)) ?? session));
   });
 
   app.post("/api/sessions/:id/mode", async (request) => {
@@ -637,7 +666,7 @@ const manager = new AgentManager({
     token,
     dataDir,
     close: async () => {
-      manager.disposeAll();
+      await manager.disposeAll();
       for (const client of clients) client.close();
       clients.clear();
       await app.close();
@@ -720,7 +749,7 @@ function toAgentConfig(input: {
   };
 }
 
-function toSessionMeta(session: CoreSessionState): SessionMeta {
+function toSessionMeta(session: CoreSessionRecord): SessionMeta {
   return {
     id: session.id,
     title: session.name,
@@ -753,7 +782,17 @@ function toSessionMeta(session: CoreSessionState): SessionMeta {
     archivedAt: session.archivedAt,
     pinned: session.pinned,
     error: session.lastError,
+    eventCount: session.eventCount,
+    lastSeq: session.lastSeq,
   };
+}
+
+/** 会话列表接口只返回轻量字段，modes/configOptions 仅在会话详情返回。 */
+function toSessionListItem(session: CoreSessionRecord): SessionMeta {
+  const meta = toSessionMeta(session);
+  delete meta.modes;
+  delete meta.configOptions;
+  return meta;
 }
 
 function toServerEvent(event: CoreSessionEvent, sessionId: string): ServerEvent | null {

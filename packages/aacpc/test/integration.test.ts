@@ -142,23 +142,49 @@ describe("aacpc server", () => {
     });
     expect(result.stopReason).toBe("end_turn");
 
-    const events = await call<Array<{ type: string; seq: number }>>(
-      "/api/sessions/" + session.id + "/events",
-    );
+    const page = await call<{
+      events: Array<{ type: string; seq: number }>;
+      hasMore: boolean;
+      oldestSeq: number | null;
+      newestSeq: number | null;
+    }>("/api/sessions/" + session.id + "/events");
+    const events = page.events;
     expect(events.some((event) => event.type === "user.prompt")).toBe(true);
     expect(events.some((event) => event.type === "session.update")).toBe(true);
     expect(events.some((event) => event.type === "session.turn")).toBe(true);
     expect(events.map((event) => event.seq)).toEqual([...events.map((event) => event.seq)].sort((a, b) => a - b));
+    expect(page.newestSeq).toBe(events.at(-1)?.seq);
+    expect(page.oldestSeq).toBe(events[0]?.seq);
 
-    const sinceFirst = await call<Array<{ seq: number }>>(
+    const detail = await call<{ session: { eventCount?: number; lastSeq?: number } }>(
+      "/api/sessions/" + session.id,
+    );
+    expect(detail.session.eventCount).toBe(events.length);
+    expect(detail.session.lastSeq).toBe(events.at(-1)?.seq);
+    const list = await call<Array<{ id: string; modes?: unknown; configOptions?: unknown }>>(
+      "/api/sessions",
+    );
+    const listed = list.find((item) => item.id === session.id)!;
+    expect(listed.modes).toBeUndefined();
+    expect(listed.configOptions).toBeUndefined();
+
+    const sinceFirst = await call<{ events: Array<{ seq: number }> }>(
       "/api/sessions/" + session.id + "/events?since=1",
     );
-    expect(sinceFirst.every((event) => event.seq > 1)).toBe(true);
-    expect(sinceFirst.length).toBe(events.length - 1);
+    expect(sinceFirst.events.every((event) => event.seq > 1)).toBe(true);
+    expect(sinceFirst.events.length).toBe(events.length - 1);
+    const limited = await call<{ events: Array<{ seq: number }>; hasMore: boolean }>(
+      "/api/sessions/" + session.id + "/events?limit=1",
+    );
+    expect(limited.events).toHaveLength(1);
+    expect(limited.hasMore).toBe(true);
     const badSince = await raw("/api/sessions/" + session.id + "/events?since=abc");
     expect(badSince.status).toBe(400);
-    const missing = await call<unknown[]>("/api/sessions/missing/events");
-    expect(missing).toEqual([]);
+    const missing = await call<{ events: unknown[]; hasMore: boolean }>(
+      "/api/sessions/missing/events",
+    );
+    expect(missing.events).toEqual([]);
+    expect(missing.hasMore).toBe(false);
   });
 
   it("answers inline permission requests over HTTP", async () => {
@@ -179,9 +205,11 @@ describe("aacpc server", () => {
       body: JSON.stringify({ optionId: "allow" }),
     });
     expect((await prompt).stopReason).toBe("end_turn");
-    const events = await call<Array<{ type: string; update?: { status?: string } }>>(
-      "/api/sessions/" + session.id + "/events",
-    );
+    const events = (
+      await call<{ events: Array<{ type: string; update?: { status?: string } }> }>(
+        "/api/sessions/" + session.id + "/events",
+      )
+    ).events;
     expect(
       events.some((event) => event.type === "session.update" && event.update?.status === "completed"),
     ).toBe(true);
@@ -206,9 +234,11 @@ describe("aacpc server", () => {
       body: JSON.stringify({ sessionId: session.id, action: "accept", content: { choice: "A" } }),
     });
     await prompt;
-    const events = await call<Array<{ type: string; update?: { content?: { text?: string } } }>>(
-      "/api/sessions/" + session.id + "/events",
-    );
+    const events = (
+      await call<{ events: Array<{ type: string; update?: { content?: { text?: string } } }> }>(
+        "/api/sessions/" + session.id + "/events",
+      )
+    ).events;
     expect(events.some((event) => event.update?.content?.text?.includes("choice: A"))).toBe(true);
 
     await call("/api/config", {
@@ -220,9 +250,11 @@ describe("aacpc server", () => {
       body: JSON.stringify({ blocks: [{ type: "text", text: "tool auto" }] }),
     });
     expect(auto.stopReason).toBe("end_turn");
-    const after = await call<Array<{ type: string; update?: { text?: string; sessionUpdate?: string } }>>(
-      "/api/sessions/" + session.id + "/events",
-    );
+    const after = (
+      await call<{ events: Array<{ type: string; update?: { text?: string; sessionUpdate?: string } }> }>(
+        "/api/sessions/" + session.id + "/events",
+      )
+    ).events;
     expect(
       after.some(
         (event) =>
@@ -287,9 +319,11 @@ describe("aacpc server", () => {
     });
     expect(imported.id).toBe("existing-session");
     expect(imported.title).toBe("导入会话");
-    const events = await call<Array<{ update?: { content?: { text?: string } } }>>(
-      "/api/sessions/existing-session/events",
-    );
+    const events = (
+      await call<{ events: Array<{ update?: { content?: { text?: string } } }> }>(
+        "/api/sessions/existing-session/events",
+      )
+    ).events;
     expect(events.some((event) => event.update?.content?.text?.includes("loaded history"))).toBe(true);
     const invalid = await raw("/api/sessions/import", {
       method: "POST",

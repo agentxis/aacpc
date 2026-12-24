@@ -51,8 +51,9 @@ as closed.
 ## Event flow
 
 - Every server event has a monotonically increasing `seq` and an `at` timestamp.
-- Events are persisted in `sessions.json` and broadcast to every connected WebSocket client.
+- Events are persisted in SQLite (`session_event` table) and broadcast to every connected WebSocket client.
 - After reconnecting, the browser calls `GET /api/sessions/:id/events?since=<seq>` to replay missing events.
+- `GET /api/sessions/:id/events` returns a paged object `{ events, hasMore, oldestSeq, newestSeq }`; the browser loads the latest page first, loads older history with `before`, and caches recent sessions in memory.
 - Pending permission and elicitation requests are restored from `GET /api/sessions/:id` after a reload and rendered
   inline in the chat timeline.
 - `session/update` payloads are normalized into timeline items in `packages/web/src/lib/timeline.ts`.
@@ -61,14 +62,14 @@ as closed.
 
 ```text
 ~/.aacpc/
+├─ aacpc.db          # SQLite (WAL): sessions, events, workspaces, kv
 ├─ config.json
 ├─ agents.json
-├─ sessions.json
-├─ workspaces.json
+├─ sessions.json.bak-* / workspaces.json.bak-*   # one-time migration backups
 └─ logs/aacpc.log
 ```
 
-Writes are atomic (temporary file + rename); directories use `0700` and files `0600`. Agent environment variables are
+Session/event/workspace data lives in SQLite (`session`, `session_event`, `workspace`, `kv` tables; WAL + `synchronous=NORMAL`). Existing `sessions.json`, legacy `sessions/` and `workspaces.json` are imported once in a transaction and then renamed to `.bak-<timestamp>`. Config JSON files are still written atomically (temporary file + rename); directories use `0700` and files `0600`. Agent environment variables are
 never returned to the browser in plaintext. `config.json` also stores `defaultAgentId`, `defaultModel` and
 `defaultPermission` (`ask` / `allow` / `deny`).
 

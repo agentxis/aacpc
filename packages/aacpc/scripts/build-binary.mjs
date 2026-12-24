@@ -36,6 +36,24 @@ rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 const bundlePath = join(outDir, "aacpc.cjs");
 
+function sqlitePrebuildPath() {
+  let platform = process.platform;
+  if (platform === "linux") {
+    const report = typeof process.report?.getReport === "function" ? process.report.getReport() : undefined;
+    const header = /** @type {{ glibcVersionRuntime?: string } | undefined} */ (report?.header);
+    if (!header?.glibcVersionRuntime) platform = "linuxmusl";
+  }
+  const name = platform + "-" + process.arch + ".node";
+  const candidate = join(packageDir, "node_modules", "better-sqlite3", "prebuilds", name);
+  if (!existsSync(candidate)) {
+    throw new Error("缺少 better-sqlite3 预编译二进制：" + candidate);
+  }
+  return candidate;
+}
+
+const sqliteAsset = join(outDir, "better_sqlite3.node");
+cpSync(sqlitePrebuildPath(), sqliteAsset);
+
 await build({
   entryPoints: [resolve(packageDir, "src/server/cli.ts")],
   bundle: true,
@@ -59,6 +77,9 @@ writeFileSync(
     main: bundlePath,
     output: binaryPath,
     disableExperimentalSEAWarning: true,
+    assets: {
+      "better_sqlite3.node": sqliteAsset,
+    },
   }),
 );
 
@@ -72,6 +93,7 @@ if (buildResult.status !== 0) {
 chmodSync(binaryPath, 0o755);
 rmSync(bundlePath, { force: true });
 rmSync(seaConfigPath, { force: true });
+rmSync(sqliteAsset, { force: true });
 // --build-sea 会复制 Node 并注入 SEA blob，破坏原有签名；macOS 必须重新 ad-hoc 签名
 if (process.platform === "darwin") {
   run("codesign", ["--force", "--sign", "-", binaryPath]);

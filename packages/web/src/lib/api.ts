@@ -8,7 +8,7 @@ import type {
   ImportSessionRequest,
   PendingElicitation,
   PendingPermission,
-  ServerEvent,
+  SessionEventPage,
   SessionMeta,
   WorkspaceSummary,
 } from "@aacpc/protocol";
@@ -117,8 +117,18 @@ export const api = {
     ),
   deleteSession: (id: string) =>
     request<{ ok: boolean }>(`/api/sessions/${id}`, { method: "DELETE" }),
-  events: (id: string, since = 0) =>
-    request<ServerEvent[]>(`/api/sessions/${id}/events?since=${since}`),
+  events: (
+    id: string,
+    query: { since?: number; before?: number; limit?: number; maxBytes?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    if (query.since !== undefined) params.set("since", String(query.since));
+    if (query.before !== undefined) params.set("before", String(query.before));
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    if (query.maxBytes !== undefined) params.set("maxBytes", String(query.maxBytes));
+    const suffix = params.size > 0 ? `?${params.toString()}` : "";
+    return request<SessionEventPage>(`/api/sessions/${id}/events${suffix}`);
+  },
   prompt: (id: string, text: string) =>
     request<{ stopReason?: string; error?: string }>(`/api/sessions/${id}/prompt`, {
       method: "POST",
