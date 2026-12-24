@@ -71,10 +71,19 @@ const zh = {
   "acp.chat.toolCall": "工具调用",
   "acp.chat.confirm": "需要确认：{title}",
   "acp.chat.confirmHint": "{kind} · 请选择如何处理",
+  "acp.chat.mode": "模式",
+  "acp.chat.copy": "复制",
+  "acp.chat.copied": "已复制",
   "acp.chat.status.pending": "等待中",
   "acp.chat.status.inProgress": "运行中",
   "acp.chat.status.completed": "完成",
-  "acp.chat.status.failed": "失败"
+  "acp.chat.status.failed": "失败",
+  "acp.code.copy": "复制代码",
+  "acp.code.download": "下载代码",
+  "acp.code.copied": "已复制",
+  "acp.code.downloaded": "已下载",
+  "acp.code.copyFailed": "复制失败",
+  "acp.code.downloadFailed": "下载失败"
 } as const;
 
 type MessageKey = keyof typeof zh;
@@ -150,10 +159,19 @@ const en: Record<MessageKey, string> = {
   "acp.chat.toolCall": "Tool call",
   "acp.chat.confirm": "Approval required: {title}",
   "acp.chat.confirmHint": "{kind} · Choose how to handle this",
+  "acp.chat.mode": "Mode",
+  "acp.chat.copy": "Copy",
+  "acp.chat.copied": "Copied",
   "acp.chat.status.pending": "Pending",
   "acp.chat.status.inProgress": "Running",
   "acp.chat.status.completed": "Completed",
-  "acp.chat.status.failed": "Failed"
+  "acp.chat.status.failed": "Failed",
+  "acp.code.copy": "Copy code",
+  "acp.code.download": "Download code",
+  "acp.code.copied": "Copied",
+  "acp.code.downloaded": "Downloaded",
+  "acp.code.copyFailed": "Copy failed",
+  "acp.code.downloadFailed": "Download failed"
 };
 
 const ar: Record<MessageKey, string> = {
@@ -227,10 +245,19 @@ const ar: Record<MessageKey, string> = {
   "acp.chat.toolCall": "استدعاء أداة",
   "acp.chat.confirm": "مطلوب موافقة: {title}",
   "acp.chat.confirmHint": "{kind} · اختر كيفية التعامل",
+  "acp.chat.mode": "الوضع",
+  "acp.chat.copy": "نسخ",
+  "acp.chat.copied": "تم النسخ",
   "acp.chat.status.pending": "قيد الانتظار",
   "acp.chat.status.inProgress": "قيد التشغيل",
   "acp.chat.status.completed": "مكتمل",
-  "acp.chat.status.failed": "فشل"
+  "acp.chat.status.failed": "فشل",
+  "acp.code.copy": "نسخ الكود",
+  "acp.code.download": "تنزيل الكود",
+  "acp.code.copied": "تم النسخ",
+  "acp.code.downloaded": "تم التنزيل",
+  "acp.code.copyFailed": "فشل النسخ",
+  "acp.code.downloadFailed": "فشل التنزيل"
 };
 
 const fr: Record<MessageKey, string> = {
@@ -304,10 +331,19 @@ const fr: Record<MessageKey, string> = {
   "acp.chat.toolCall": "Appel d'outil",
   "acp.chat.confirm": "Approbation requise : {title}",
   "acp.chat.confirmHint": "{kind} · Choisissez comment procéder",
+  "acp.chat.mode": "Mode",
+  "acp.chat.copy": "Copier",
+  "acp.chat.copied": "Copié",
   "acp.chat.status.pending": "En attente",
   "acp.chat.status.inProgress": "En cours",
   "acp.chat.status.completed": "Terminé",
-  "acp.chat.status.failed": "Échoué"
+  "acp.chat.status.failed": "Échoué",
+  "acp.code.copy": "Copier le code",
+  "acp.code.download": "Télécharger le code",
+  "acp.code.copied": "Copié",
+  "acp.code.downloaded": "Téléchargé",
+  "acp.code.copyFailed": "Échec de la copie",
+  "acp.code.downloadFailed": "Échec du téléchargement"
 };
 
 const ru: Record<MessageKey, string> = {
@@ -381,10 +417,19 @@ const ru: Record<MessageKey, string> = {
   "acp.chat.toolCall": "Вызов инструмента",
   "acp.chat.confirm": "Требуется подтверждение: {title}",
   "acp.chat.confirmHint": "{kind} · Выберите, как поступить",
+  "acp.chat.mode": "Режим",
+  "acp.chat.copy": "Копировать",
+  "acp.chat.copied": "Скопировано",
   "acp.chat.status.pending": "Ожидание",
   "acp.chat.status.inProgress": "Выполняется",
   "acp.chat.status.completed": "Готово",
-  "acp.chat.status.failed": "Ошибка"
+  "acp.chat.status.failed": "Ошибка",
+  "acp.code.copy": "Копировать код",
+  "acp.code.download": "Скачать код",
+  "acp.code.copied": "Скопировано",
+  "acp.code.downloaded": "Загружено",
+  "acp.code.copyFailed": "Не удалось скопировать",
+  "acp.code.downloadFailed": "Не удалось скачать"
 };
 
 const es: Record<MessageKey, string> = {
@@ -458,10 +503,19 @@ const es: Record<MessageKey, string> = {
   "acp.chat.toolCall": "Llamada a herramienta",
   "acp.chat.confirm": "Se requiere aprobación: {title}",
   "acp.chat.confirmHint": "{kind} · Elige cómo proceder",
+  "acp.chat.mode": "Modo",
+  "acp.chat.copy": "Copiar",
+  "acp.chat.copied": "Copiado",
   "acp.chat.status.pending": "Pendiente",
   "acp.chat.status.inProgress": "En curso",
   "acp.chat.status.completed": "Completado",
-  "acp.chat.status.failed": "Fallido"
+  "acp.chat.status.failed": "Fallido",
+  "acp.code.copy": "Copiar código",
+  "acp.code.download": "Descargar código",
+  "acp.code.copied": "Copiado",
+  "acp.code.downloaded": "Descargado",
+  "acp.code.copyFailed": "Error al copiar",
+  "acp.code.downloadFailed": "Error al descargar"
 };
 
 export const acpMessages: Record<Locale, Record<string, string>> = { ar, zh, en, fr, ru, es };

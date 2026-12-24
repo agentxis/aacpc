@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @source "../**/*.{ts,tsx}";
+/* Streamdown 的代码块操作栏依赖 pointer-events-auto，但其产物不在 Tailwind 扫描范围内。 */
+@source inline("pointer-events-auto");
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "streamdown/styles.css";
