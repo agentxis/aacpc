@@ -13,8 +13,12 @@ import { z } from "zod";
 
 import {
   AgentManager,
+  ScheduleError,
+  ScheduleService,
+  ScheduleStore,
   type AgentInfo as CoreAgentInfo,
   type PermissionRequest as CorePermissionRequest,
+  type ScheduleTask as CoreScheduleTask,
   type SessionEvent as CoreSessionEvent,
   type SessionRecord as CoreSessionRecord,
 } from "@aacpc/core";
@@ -28,6 +32,8 @@ import type {
   ElicitationSchemaView,
   ImportSessionRequest,
   PromptRequest,
+  ScheduleRunResponse,
+  ScheduleTaskView,
   ServerEvent,
   SessionMeta,
 } from "@aacpc/protocol";
@@ -46,6 +52,50 @@ const agentInput = z.object({
   installHint: z.string().max(500).optional(),
   type: z.enum(["registry", "custom"]).optional(),
   presetId: z.string().optional(),
+});
+
+const schedulePermissionInput = z.enum(["default", "ask", "allow", "deny"]);
+const scheduleNewTargetInput = z.object({
+  agentId: z.string().min(1).max(200),
+  cwd: z.string().max(2000).optional(),
+  name: z.string().max(200).optional(),
+  mode: z.string().max(200).optional(),
+  model: z.string().max(200).optional(),
+});
+const scheduleTargetInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("session"), sessionId: z.string().min(1) }),
+  scheduleNewTargetInput.extend({ kind: z.literal("new_once") }),
+  scheduleNewTargetInput.extend({ kind: z.literal("new") }),
+]);
+const scheduleTimingInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("at"), at: z.string().min(1) }),
+  z.object({ kind: z.literal("after"), afterSeconds: z.number() }),
+  z.object({ kind: z.literal("every"), everySeconds: z.number() }),
+  z.object({ kind: z.literal("daily"), time: z.string(), timeZone: z.string().min(1) }),
+  z.object({
+    kind: z.literal("weekly"),
+    time: z.string(),
+    timeZone: z.string().min(1),
+    weekdays: z.array(z.number()),
+  }),
+  z.object({ kind: z.literal("cron"), expression: z.string().min(1), timeZone: z.string().min(1) }),
+  z.object({ kind: z.literal("rrule"), rrule: z.string().min(1) }),
+]);
+const createScheduleInput = z.object({
+  title: z.string(),
+  prompt: z.string(),
+  timing: scheduleTimingInput,
+  target: scheduleTargetInput,
+  permission: schedulePermissionInput.optional(),
+});
+const updateScheduleInput = z.object({
+  title: z.string().optional(),
+  prompt: z.string().optional(),
+  timing: scheduleTimingInput.optional(),
+  target: scheduleTargetInput.optional(),
+  permission: schedulePermissionInput.optional(),
+  active: z.boolean().optional(),
+  expectedUpdatedAt: z.string().optional(),
 });
 
 export interface ServerOptions {
@@ -155,9 +205,29 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         },
       });
     }
+    if (method === "schedule.changed") {
+      const payload = data as { task?: CoreScheduleTask; deletedId?: string };
+      broadcast({
+        type: "schedule.changed",
+        seq: nextSeq(),
+        at: new Date().toISOString(),
+        ...(payload.task ? { task: toScheduleView(payload.task) } : {}),
+        ...(payload.deletedId ? { deletedId: payload.deletedId } : {}),
+      });
+    }
   };
 
-const manager = new AgentManager({
+  const log = (
+    level: "debug" | "info" | "warn" | "error",
+    message: string,
+  ): void => {
+    if (level === "error") logger.error(message);
+    else if (level === "warn") logger.warn(message);
+    else if (level === "info") logger.info(message);
+    else logger.debug(message);
+  };
+
+  const manager = new AgentManager({
     dataDir,
     defaultCwd: configStore.read().defaultCwd,
     clientName: "AACPC",
@@ -168,15 +238,19 @@ const manager = new AgentManager({
     },
     getPermissionPolicy: () => configStore.read().defaultPermission,
     emit,
-    log: (level, message) => {
-      if (level === "error") logger.error(message);
-      else if (level === "warn") logger.warn(message);
-      else if (level === "info") logger.info(message);
-      else logger.debug(message);
-    },
+    log,
   });
 
   await manager.ready();
+  await manager.prepareAfterRestart();
+
+  const schedules = new ScheduleService({
+    manager,
+    store: new ScheduleStore(manager, log),
+    emit,
+    log,
+  });
+  await schedules.start();
 
   const app = Fastify({
     logger: false,
@@ -425,8 +499,16 @@ const manager = new AgentManager({
     });
   });
 
-  app.delete("/api/sessions/:id", async (request) => {
+  app.delete("/api/sessions/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
+    const blocking = await schedules.tasksForSession(id);
+    if (blocking.length > 0) {
+      return reply.code(409).send({
+        code: "schedule_conflict",
+        message: "该会话被定时任务引用，请先暂停或删除相关任务",
+        tasks: blocking.map(toScheduleView),
+      });
+    }
     return manager.deleteSession(id);
   });
 
@@ -573,8 +655,16 @@ const manager = new AgentManager({
     return toSessionMeta(await manager.reopen(id));
   });
 
-  app.post("/api/sessions/:id/archive", async (request) => {
+  app.post("/api/sessions/:id/archive", async (request, reply) => {
     const { id } = request.params as { id: string };
+    const blocking = await schedules.tasksForSession(id);
+    if (blocking.length > 0) {
+      return reply.code(409).send({
+        code: "schedule_conflict",
+        message: "该会话被定时任务引用，请先暂停或删除相关任务",
+        tasks: blocking.map(toScheduleView),
+      });
+    }
     return toSessionMeta(await manager.archive(id));
   });
 
@@ -593,6 +683,78 @@ const manager = new AgentManager({
     const { id } = request.params as { id: string };
     const body = request.body as { name: string };
     return toSessionMeta(await manager.renameSession(id, body.name));
+  });
+
+  app.get("/api/schedules", async (request, reply) => {
+    const query = request.query as { active?: string };
+    let active: boolean | undefined;
+    if (query.active === "true") active = true;
+    else if (query.active === "false") active = false;
+    else if (query.active !== undefined && query.active !== "") {
+      return reply.code(400).send({ code: "invalid_input", message: "active 无效" });
+    }
+    return (await schedules.list(active === undefined ? {} : { active })).map(toScheduleView);
+  });
+
+  app.get("/api/schedules/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = await schedules.get(id);
+    if (!task) return reply.code(404).send({ code: "schedule_not_found", message: "定时任务不存在" });
+    return toScheduleView(task);
+  });
+
+  app.post("/api/schedules", async (request, reply) => {
+    const parsed = createScheduleInput.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "定时任务参数无效" });
+    }
+    try {
+      return toScheduleView(await schedules.create(parsed.data));
+    } catch (error) {
+      const failure = scheduleErrorPayload(error);
+      if (failure) return reply.code(failure.status).send(failure.body);
+      throw error;
+    }
+  });
+
+  app.patch("/api/schedules/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = updateScheduleInput.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ code: "invalid_input", message: "定时任务参数无效" });
+    }
+    try {
+      return toScheduleView(await schedules.update(id, parsed.data));
+    } catch (error) {
+      const failure = scheduleErrorPayload(error);
+      if (failure) return reply.code(failure.status).send(failure.body);
+      throw error;
+    }
+  });
+
+  app.delete("/api/schedules/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const removed = await schedules.delete(id);
+    if (!removed) {
+      return reply.code(404).send({ code: "schedule_not_found", message: "定时任务不存在" });
+    }
+    return { ok: true };
+  });
+
+  app.post("/api/schedules/:id/run", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      const result = await schedules.runNow(id);
+      const response: ScheduleRunResponse = {
+        admitted: result.admitted,
+        ...(result.task ? { task: toScheduleView(result.task) } : {}),
+      };
+      return response;
+    } catch (error) {
+      const failure = scheduleErrorPayload(error);
+      if (failure) return reply.code(failure.status).send(failure.body);
+      throw error;
+    }
   });
 
   app.get("/api/workspaces", async () => manager.listWorkspaces());
@@ -666,6 +828,7 @@ const manager = new AgentManager({
     token,
     dataDir,
     close: async () => {
+      await schedules.dispose();
       await manager.disposeAll();
       for (const client of clients) client.close();
       clients.clear();
@@ -689,6 +852,19 @@ async function listenWithFallback(app: FastifyInstance, port: number, host: stri
     }
   }
   throw lastError instanceof Error ? lastError : new Error("无法监听端口");
+}
+
+function toScheduleView(task: CoreScheduleTask): ScheduleTaskView {
+  return { ...task };
+}
+
+function scheduleErrorPayload(
+  error: unknown,
+): { status: number; body: { code: string; message: string } } | undefined {
+  if (!(error instanceof ScheduleError)) return undefined;
+  const status =
+    error.code === "schedule_not_found" ? 404 : error.code === "schedule_conflict" ? 409 : 400;
+  return { status, body: { code: error.code, message: error.message } };
 }
 
 function toAgentView(agent: CoreAgentInfo): AgentView {
@@ -799,12 +975,23 @@ function toServerEvent(event: CoreSessionEvent, sessionId: string): ServerEvent 
   const base = { sessionId, seq: event.seq, at: event.at };
   switch (event.kind) {
     case "user":
-      return {
-        type: "user.prompt",
-        ...base,
-        promptId: event.id,
-        blocks: [{ type: "text", text: event.text ?? "" }],
-      };
+      {
+        const data =
+          event.data && typeof event.data === "object"
+            ? (event.data as Record<string, unknown>)
+            : undefined;
+        const scheduled = data?.source === "schedule";
+        return {
+          type: "user.prompt",
+          ...base,
+          promptId: event.id,
+          blocks: [{ type: "text", text: event.text ?? "" }],
+          ...(scheduled ? { source: "schedule" as const } : {}),
+          ...(scheduled && typeof data?.scheduleId === "string"
+            ? { scheduleId: data.scheduleId }
+            : {}),
+        };
+      }
     case "agent_message":
       return {
         type: "session.update",

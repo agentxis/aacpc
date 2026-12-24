@@ -232,4 +232,91 @@ describe("AgentManager", () => {
     const again = await manager.importSession({ agentName: "mock", sessionId: "existing-session", cwd });
     expect(again.id).toBe("existing-session");
   });
+
+  it("supports scheduled prompt source, onStart, and a per-prompt permission policy", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    let started = false;
+    const result = await manager.prompt({
+      sessionId: session.id,
+      text: "use a tool",
+      source: {
+        kind: "schedule",
+        scheduleId: "schedule-1",
+        occurrenceAt: "2026-01-01T00:00:00.000Z",
+      },
+      permissionPolicy: "allow",
+      onStart: () => {
+        started = true;
+      },
+    });
+    expect(started).toBe(true);
+    expect(result.status).toBe("OPEN");
+    expect(manager.pendingPermissionRequests(session.id)).toEqual([]);
+    const events = (await manager.getEvents(session.id)).events;
+    const user = events.find((event) => event.kind === "user");
+    expect(user?.data).toMatchObject({
+      source: "schedule",
+      scheduleId: "schedule-1",
+      occurrenceAt: "2026-01-01T00:00:00.000Z",
+    });
+    expect(events.some((event) => event.kind === "notice" && event.text?.includes("自动允许"))).toBe(
+      true,
+    );
+  });
+
+  it("cancels elicitation for unattended scheduled prompts", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    const result = await manager.prompt({
+      sessionId: session.id,
+      text: "elicitation",
+      unattended: true,
+    });
+    expect(result.status).toBe("OPEN");
+    expect(manager.pendingElicitationRequests(session.id)).toEqual([]);
+    const events = (await manager.getEvents(session.id)).events;
+    expect(
+      events.some((event) => event.kind === "notice" && event.text?.includes("无人值守")),
+    ).toBe(true);
+    expect(
+      events.some(
+        (event) => event.kind === "agent_message" && event.text?.includes("choice: cancel"),
+      ),
+    ).toBe(true);
+  });
+
+  it("reloads an existing session after the manager restarts", async () => {
+    const events: { method: string; data: unknown }[] = [];
+    const dataDir = tempDir("aacpc-data-");
+    const cwd = tempDir("aacpc-cwd-");
+    const first = new AgentManager({
+      dataDir,
+      defaultCwd: cwd,
+      emit: (method, data) => events.push({ method, data }),
+    });
+    first.saveConfig("mock", { type: "custom", command: process.execPath, args: [fixture] });
+    await first.ready();
+    const session = await first.newSession({ agentName: "mock", cwd });
+    await first.prompt({ sessionId: session.id, text: "before restart" });
+    await first.disposeAll();
+
+    const second = new AgentManager({
+      dataDir,
+      defaultCwd: cwd,
+      emit: (method, data) => events.push({ method, data }),
+    });
+    await second.ready();
+    await second.prepareAfterRestart();
+    const restored = await second.prompt({ sessionId: session.id, text: "after restart" });
+    expect(restored.status).toBe("OPEN");
+    expect(restored.lastError).toBeUndefined();
+    const recorded = (await second.getEvents(session.id)).events;
+    expect(
+      recorded.some(
+        (event) => event.kind === "agent_message" && event.text?.includes("after restart"),
+      ),
+    ).toBe(true);
+    await second.disposeAll();
+  });
 });

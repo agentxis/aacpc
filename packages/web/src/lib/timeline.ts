@@ -21,7 +21,7 @@ export interface ToolCallView {
 }
 
 type TimelineItemBase =
-  | { kind: "user"; id: string; text: string }
+  | { kind: "user"; id: string; text: string; scheduleId?: string }
   | { kind: "agent"; id: string; text: string; streaming: boolean }
   | { kind: "thought"; id: string; text: string; streaming: boolean }
   | { kind: "tool"; id: string; tool: ToolCallView }
@@ -95,7 +95,12 @@ export function normalizeEvents(
     switch (event.type) {
       case "user.prompt": {
         for (const block of event.blocks) {
-          push({ kind: "user", id: `user-${event.promptId}`, text: block.text });
+          push({
+            kind: "user",
+            id: `user-${event.promptId}`,
+            text: block.text,
+            ...(event.scheduleId ? { scheduleId: event.scheduleId } : {}),
+          });
         }
         activeAgentId = null;
         activeThoughtId = null;

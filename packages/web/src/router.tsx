@@ -4,6 +4,7 @@ import { AppShell } from "./components/app-shell";
 import { AboutPage } from "./routes/about";
 import { AgentsPage } from "./routes/agents";
 import { ChatPage } from "./routes/chat";
+import { SchedulesPage } from "./routes/schedules";
 import { SettingsPage } from "./routes/settings";
 
 const rootRoute = createRootRoute({ component: AppShell });
@@ -32,6 +33,12 @@ const settingsRoute = createRoute({
   component: SettingsPage,
 });
 
+const schedulesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/schedules",
+  component: SchedulesPage,
+});
+
 const aboutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/about",
@@ -42,6 +49,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   sessionRoute,
   agentsRoute,
+  schedulesRoute,
   settingsRoute,
   aboutRoute,
 ]);

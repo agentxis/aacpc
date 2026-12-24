@@ -10,6 +10,7 @@ AACPC Node process — packages/aacpc (aacpc CLI)
         ├─ AcpConnection: ACP v1 over stdio JSON-RPC
         ├─ AgentManager: agents, sessions, permissions, elicitation, workspaces
         ├─ AgentConfigStore / SessionStore / WorkspaceStore
+        ├─ ScheduleService / ScheduleStore: Host 级定时任务
         └─ TerminalManager / filesystem handlers
         │ stdin/stdout NDJSON JSON-RPC
         ▼
@@ -62,7 +63,7 @@ as closed.
 
 ```text
 ~/.aacpc/
-├─ aacpc.db          # SQLite (WAL): sessions, events, workspaces, kv
+├─ aacpc.db          # SQLite (WAL): sessions, events, workspaces, kv, schedule_task
 ├─ config.json
 ├─ agents.json
 ├─ sessions.json.bak-* / workspaces.json.bak-*   # one-time migration backups
@@ -72,6 +73,13 @@ as closed.
 Session/event/workspace data lives in SQLite (`session`, `session_event`, `workspace`, `kv` tables; WAL + `synchronous=NORMAL`). Existing `sessions.json`, legacy `sessions/` and `workspaces.json` are imported once in a transaction and then renamed to `.bak-<timestamp>`. Config JSON files are still written atomically (temporary file + rename); directories use `0700` and files `0600`. Agent environment variables are
 never returned to the browser in plaintext. `config.json` also stores `defaultAgentId`, `defaultModel` and
 `defaultPermission` (`ask` / `allow` / `deny`).
+
+## Scheduled tasks
+
+- `ScheduleService` runs in the AACPC server process and dispatches due tasks to sessions via ACP `session/prompt`.
+- Tasks live in the `schedule_task` table, independent of sessions, and survive restarts. See [schedule.md](schedule.md).
+- Manager restart recovery lazily calls `session/load` before prompting a session that is not attached to the current ACP connection.
+- Scheduled user messages carry `source: "schedule"` and a `scheduleId`, rendered with a badge in the timeline.
 
 ## Security
 

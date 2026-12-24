@@ -4,6 +4,7 @@ import { useAtomValue } from "jotai";
 import {
   Archive,
   Bot,
+  CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
@@ -92,6 +93,9 @@ export function AppShell() {
         void queryClient.invalidateQueries({ queryKey: ["sessions"] });
         void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
         void queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      }
+      if (event.type === "schedule.changed") {
+        void queryClient.invalidateQueries({ queryKey: ["schedules"] });
       }
     });
   }, [queryClient]);
@@ -590,6 +594,13 @@ function SidebarContent({
 
       <Separator />
       <nav className="flex flex-col gap-0.5 p-2">
+        <NavLink
+          to="/schedules"
+          icon={CalendarClock}
+          label={t("shell.navSchedules")}
+          active={pathname === "/schedules"}
+          onClick={onNavigate}
+        />
         <NavLink
           to="/agents"
           icon={Bot}

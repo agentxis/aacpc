@@ -8,6 +8,8 @@ AACPC 中的会话操作只改变本地状态，**都不会删除 agent 自己�
 | 归档（Archive） | 先关闭，再从默认会话列表隐藏 | AACPC 本地事件保留，`archivedAt` 被记录 | 在「视图 → 归档」中查看并取消归档 |
 | 删除（Delete） | 终止运行中的请求、释放 ACP 会话并移除本地记录 | 删除 AACPC 本地 `aacpc.db` 中该会话及其事件，不可撤销 | 不会删除 agent 侧会话；之后可通过「导入 agent 已有会话」重新导入 |
 
+被 active 定时任务引用的会话不能归档或删除：服务端返回 409 `schedule_conflict` 与引用任务列表，需先暂停或删除任务。见 [schedule.md](schedule.md)。
+
 ## 状态变化
 
 - 新建会话：`OPEN`（界面显示「就绪」）。

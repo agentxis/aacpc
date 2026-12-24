@@ -6,6 +6,16 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Host-level scheduled tasks in `@aacpc/core`: SQLite-backed `schedule_task` storage, `at` / `after` / `every` / `daily` / `weekly` / `cron` / `rrule` timing, `session` / `new_once` / `new` targets, task-level permission policies, missed-occurrence catch-up and restart recovery.
+- `/api/schedules` CRUD + run endpoints, `schedule.changed` WebSocket events, and a Web scheduled-tasks page with timeline badges for scheduled messages.
+- Session archive/delete now reject sessions referenced by active scheduled tasks with `schedule_conflict`.
+
+### Fixed
+
+- Restore ACP sessions lazily after a server restart (`session/load`) instead of sending prompts to session ids the new agent process does not know; stale `RUNNING` sessions are reset on startup.
+
 ## [0.1.6] - 2026-12-24
 
 ### Added

@@ -45,6 +45,9 @@ ACP makes agents portable across editors. AACPC gives that protocol a standalone
   RTL support and a language preference in Settings (`auto` follows the browser).
 - Clear session actions: **close**, **archive**, and **delete** have distinct, documented meanings (see
   [docs/sessions.md](docs/sessions.md)).
+- Scheduled tasks: send prompts to an existing or new session using `at` / `after` / `every` / `daily` /
+  `weekly` / `cron` / `rrule`, with pause, resume, run-now and restart recovery (see
+  [docs/schedule.md](docs/schedule.md)).
 - Local config, agent env, session history, and logs under `~/.aacpc` (override with `AACPC_HOME`).
 
 ## Quick start

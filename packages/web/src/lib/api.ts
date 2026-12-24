@@ -5,11 +5,15 @@ import type {
   AgentView,
   AppConfig,
   BootstrapResponse,
+  CreateScheduleRequest,
   ImportSessionRequest,
   PendingElicitation,
   PendingPermission,
+  ScheduleRunResponse,
+  ScheduleTaskView,
   SessionEventPage,
   SessionMeta,
+  UpdateScheduleRequest,
   WorkspaceSummary,
 } from "@aacpc/protocol";
 
@@ -184,6 +188,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name }),
     }),
+  schedules: () => request<ScheduleTaskView[]>("/api/schedules"),
+  createSchedule: (input: CreateScheduleRequest) =>
+    request<ScheduleTaskView>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateSchedule: (id: string, patch: UpdateScheduleRequest) =>
+    request<ScheduleTaskView>(`/api/schedules/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteSchedule: (id: string) =>
+    request<{ ok: boolean }>(`/api/schedules/${id}`, { method: "DELETE" }),
+  runSchedule: (id: string) =>
+    request<ScheduleRunResponse>(`/api/schedules/${id}/run`, { method: "POST" }),
   dirs: (path?: string) =>
     request<{
       path: string;

@@ -22,7 +22,7 @@ export interface PlanEntryView {
 }
 
 type TimelineItemBase =
-  | { kind: "user"; id: string; text: string }
+  | { kind: "user"; id: string; text: string; scheduleId?: string }
   | { kind: "agent"; id: string; text: string; streaming: boolean }
   | { kind: "thought"; id: string; text: string; streaming: boolean }
   | { kind: "tool"; id: string; tool: ToolCallView }

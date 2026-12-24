@@ -63,4 +63,27 @@ export const KvSchema = defineEntity({
   },
 });
 
-export const allSchemas = [SessionSchema, SessionEventSchema, WorkspaceSchema, KvSchema];
+/** 定时任务表：完整任务 JSON 与列表/冲突检查用冗余列。 */
+export const ScheduleTaskSchema = defineEntity({
+  name: "ScheduleTask",
+  tableName: "schedule_task",
+  properties: {
+    id: p.string().primary(),
+    title: p.string(),
+    status: p.string(),
+    scheduledAt: p.string().fieldName("scheduled_at"),
+    targetKind: p.string().fieldName("target_kind"),
+    targetSessionId: p.string().nullable().fieldName("target_session_id"),
+    taskJson: p.text().fieldName("task_json"),
+    createdAt: p.string().fieldName("created_at"),
+    updatedAt: p.string().fieldName("updated_at"),
+  },
+});
+
+export const allSchemas = [
+  SessionSchema,
+  SessionEventSchema,
+  WorkspaceSchema,
+  KvSchema,
+  ScheduleTaskSchema,
+];

@@ -39,6 +39,7 @@ ACP 让 agent 可以在不同编辑器之间复用；AACPC 给这套协议一个
 - 在设置中配置默认 agent、默认模型与默认权限策略。
 - 支持联合国六种官方语言（阿拉伯语、中文、英语、法语、俄语、西班牙语）的界面，含阿拉伯语 RTL 布局；可在设置中选择语言（默认跟随浏览器）。
 - 明确区分会话的**关闭**、**归档**与**删除**语义（见 [docs/sessions.md](docs/sessions.md)）。
+- 定时任务：按 `at` / `after` / `every` / `daily` / `weekly` / `cron` / `rrule` 向已有会话或新会话自动发送 prompt，支持暂停、恢复、立即执行与重启恢复（见 [docs/schedule.md](docs/schedule.md)）。
 - 配置、agent 环境变量、会话历史与日志都在 `~/.aacpc`（可用 `AACPC_HOME` 覆盖）。
 
 ## 快速开始
