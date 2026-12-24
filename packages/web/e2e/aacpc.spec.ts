@@ -127,7 +127,9 @@ test("小屏导航只打开一个非空的抽屉", async ({ page }) => {
   const dialogs = page.getByRole("dialog");
   await expect(dialogs).toHaveCount(1);
   await expect(dialogs.getByRole("link", { name: "设置" })).toBeVisible();
-  await expect(dialogs.getByRole("button", { name: "新建会话" })).toBeVisible();
+  await expect(
+    dialogs.getByRole("button", { name: "新建会话", exact: true }),
+  ).toBeVisible();
 });
 
 test("导入 agent 已有会话并展示对话框布局", async ({ page }) => {
