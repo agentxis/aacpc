@@ -73,3 +73,34 @@ export class Migration20261224000000InitialSchema extends Migration {
     this.addSql(`drop table if exists "kv";`);
   }
 }
+
+/** 定时任务表：Host 级持久化调度。 */
+export class Migration20261225000000ScheduleTasks extends Migration {
+  override name = "Migration20261225000000ScheduleTasks";
+
+  override async up(): Promise<void> {
+    this.addSql(`
+      create table if not exists "schedule_task" (
+        "id" text not null primary key,
+        "title" text not null,
+        "status" text not null,
+        "scheduled_at" text not null,
+        "target_kind" text not null,
+        "target_session_id" text null,
+        "task_json" text not null,
+        "created_at" text not null,
+        "updated_at" text not null
+      );
+    `);
+    this.addSql(
+      `create index if not exists "idx_schedule_task_status_scheduled" on "schedule_task" ("status", "scheduled_at");`,
+    );
+    this.addSql(
+      `create index if not exists "idx_schedule_task_target_session" on "schedule_task" ("target_session_id");`,
+    );
+  }
+
+  override async down(): Promise<void> {
+    this.addSql(`drop table if exists "schedule_task";`);
+  }
+}

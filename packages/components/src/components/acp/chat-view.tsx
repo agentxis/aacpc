@@ -2,6 +2,7 @@ import {
   Brain,
   CheckCircle2,
   Circle,
+  Clock,
   FileText,
   Globe,
   Loader2,
@@ -205,6 +206,14 @@ function TimelineRow({
       return (
         <Message align="end">
           <MessageContent>
+            {item.scheduleId ? (
+              <div className="mb-1 flex justify-end">
+                <Badge variant="secondary" className="gap-1">
+                  <Clock className="size-3" />
+                  {t("acp.chat.scheduled")}
+                </Badge>
+              </div>
+            ) : null}
             <Bubble align="end" variant="default">
               <BubbleContent>{item.text}</BubbleContent>
             </Bubble>

@@ -37,6 +37,25 @@ describe("AcpChatView", () => {
     expect(container.textContent).not.toMatch(/\bACP\b/);
   });
 
+  it("marks scheduled user messages", () => {
+    render(
+      <AcpChatView
+        {...baseProps}
+        items={[
+          {
+            id: "u1",
+            kind: "user",
+            text: "定时消息",
+            scheduleId: "schedule-1",
+          },
+        ]}
+        permissions={[]}
+      />,
+    );
+    expect(screen.getByText("定时消息")).toBeInTheDocument();
+    expect(screen.getByText("定时任务")).toBeInTheDocument();
+  });
+
   it("renders permissions and elicitations inline and wires actions", () => {
     const onAnswerPermission = vi.fn();
     const onAnswerElicitation = vi.fn();

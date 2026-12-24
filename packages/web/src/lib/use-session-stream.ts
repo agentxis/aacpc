@@ -173,7 +173,7 @@ export function useSessionStream(sessionId: string | undefined): SessionStream {
     };
 
     const unsubscribe = onServerEvent((event) => {
-      if (event.sessionId !== sessionId) return;
+      if (!("sessionId" in event) || event.sessionId !== sessionId) return;
       if (!loadedRef.current) {
         pendingRef.current.push(event);
         return;

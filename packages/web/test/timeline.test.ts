@@ -94,4 +94,24 @@ describe("normalizeEvents", () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "user", text: "hi" });
   });
+
+  it("keeps the schedule id on scheduled user prompts", () => {
+    const events: ServerEvent[] = [
+      ev(1, {
+        type: "user.prompt",
+        sessionId: "s",
+        promptId: "p2",
+        blocks: [{ type: "text", text: "[SCHEDULE REMINDER]" }],
+        source: "schedule",
+        scheduleId: "schedule-1",
+      }),
+    ];
+
+    const { items } = normalizeEvents(events);
+    expect(items[0]).toMatchObject({
+      kind: "user",
+      text: "[SCHEDULE REMINDER]",
+      scheduleId: "schedule-1",
+    });
+  });
 });

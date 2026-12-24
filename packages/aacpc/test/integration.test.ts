@@ -386,6 +386,183 @@ describe("aacpc server", () => {
     expect(rejected).toBe(1008);
   });
 
+  it("creates, updates, runs and deletes scheduled tasks with validation", async () => {
+    const session = await createSession("schedule-target");
+    const created = await call<{
+      id: string;
+      status: string;
+      scheduledAt: string;
+      updatedAt: string;
+      target: { kind: string; sessionId: string };
+    }>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "schedule api",
+        prompt: "scheduled run",
+        timing: { kind: "at", at: new Date(Date.now() + 3_600_000).toISOString() },
+        target: { kind: "session", sessionId: session.id },
+        permission: "allow",
+      }),
+    });
+    expect(created.status).toBe("active");
+    expect(created.target).toEqual({ kind: "session", sessionId: session.id });
+
+    const listed = await call<Array<{ id: string }>>("/api/schedules");
+    expect(listed.some((task) => task.id === created.id)).toBe(true);
+
+    const updated = await call<{ title: string; updatedAt: string }>(
+      "/api/schedules/" + created.id,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: "schedule api updated",
+          expectedUpdatedAt: created.updatedAt,
+        }),
+      },
+    );
+    expect(updated.title).toBe("schedule api updated");
+    const conflict = await raw("/api/schedules/" + created.id, {
+      method: "PATCH",
+      body: JSON.stringify({ title: "conflict", expectedUpdatedAt: "stale" }),
+    });
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).code).toBe("schedule_conflict");
+
+    const run = await call<{ admitted: boolean }>("/api/schedules/" + created.id + "/run", {
+      method: "POST",
+    });
+    expect(run.admitted).toBe(true);
+    const events = (
+      await call<{
+        events: Array<{ type: string; source?: string; scheduleId?: string }>;
+      }>("/api/sessions/" + session.id + "/events")
+    ).events;
+    expect(
+      events.some(
+        (event) =>
+          event.type === "user.prompt" &&
+          event.source === "schedule" &&
+          event.scheduleId === created.id,
+      ),
+    ).toBe(true);
+
+    const invalid = await raw("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "bad",
+        prompt: "bad",
+        timing: { kind: "every", everySeconds: 1 },
+        target: { kind: "session", sessionId: session.id },
+      }),
+    });
+    expect(invalid.status).toBe(400);
+
+    await call("/api/schedules/" + created.id, { method: "DELETE" });
+    await call("/api/sessions/" + session.id, { method: "DELETE" });
+  });
+
+  it("delivers scheduled tasks in the background and protects referenced sessions", async () => {
+    const session = await createSession("schedule-auto");
+    const task = await call<{ id: string }>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "auto",
+        prompt: "scheduled auto",
+        timing: { kind: "after", afterSeconds: 1 },
+        target: { kind: "session", sessionId: session.id },
+        permission: "allow",
+      }),
+    });
+    const ended = await waitFor(async () => {
+      const current = await call<{ status: string }>("/api/schedules/" + task.id);
+      return current.status === "ended" ? current : undefined;
+    }, 8000);
+    expect(ended.status).toBe("ended");
+    const events = (
+      await call<{
+        events: Array<{ type: string; source?: string; scheduleId?: string; update?: { content?: { text?: string } } }>;
+      }>("/api/sessions/" + session.id + "/events")
+    ).events;
+    expect(
+      events.some(
+        (event) =>
+          event.type === "user.prompt" &&
+          event.source === "schedule" &&
+          event.scheduleId === task.id,
+      ),
+    ).toBe(true);
+    expect(
+      events.some((event) => event.update?.content?.text?.includes("scheduled auto")),
+    ).toBe(true);
+    await call("/api/schedules/" + task.id, { method: "DELETE" });
+    await call("/api/sessions/" + session.id, { method: "DELETE" });
+
+    const protectedSession = await createSession("schedule-protected");
+    const active = await call<{ id: string }>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "protect",
+        prompt: "protect",
+        timing: { kind: "every", everySeconds: 3600 },
+        target: { kind: "session", sessionId: protectedSession.id },
+      }),
+    });
+    const blockedDelete = await raw("/api/sessions/" + protectedSession.id, {
+      method: "DELETE",
+    });
+    expect(blockedDelete.status).toBe(409);
+    const deleteBody = await blockedDelete.json();
+    expect(deleteBody.code).toBe("schedule_conflict");
+    expect(deleteBody.tasks.some((item: { id: string }) => item.id === active.id)).toBe(true);
+    const blockedArchive = await raw(
+      "/api/sessions/" + protectedSession.id + "/archive",
+      { method: "POST" },
+    );
+    expect(blockedArchive.status).toBe(409);
+    await call("/api/schedules/" + active.id, {
+      method: "PATCH",
+      body: JSON.stringify({ active: false }),
+    });
+    await call("/api/sessions/" + protectedSession.id, { method: "DELETE" });
+    await call("/api/schedules/" + active.id, { method: "DELETE" });
+  });
+
+  it("broadcasts schedule.changed over websocket", async () => {
+    const url = baseUrl().replace(/^http/, "ws") + "/ws?token=" + token;
+    const messages: Array<{ type: string; task?: { id: string } }> = [];
+    const ws = new WebSocket(url);
+    await new Promise<void>((resolve, reject) => {
+      ws.on("open", () => resolve());
+      ws.on("error", reject);
+    });
+    ws.on("message", (data) => {
+      try {
+        messages.push(JSON.parse(String(data)));
+      } catch {
+        // ignore malformed frames
+      }
+    });
+    const session = await createSession("schedule-ws");
+    const created = await call<{ id: string }>("/api/schedules", {
+      method: "POST",
+      body: JSON.stringify({
+        title: "ws",
+        prompt: "ws",
+        timing: { kind: "at", at: new Date(Date.now() + 3_600_000).toISOString() },
+        target: { kind: "session", sessionId: session.id },
+      }),
+    });
+    const changed = await waitFor(async () =>
+      messages.find(
+        (message) => message.type === "schedule.changed" && message.task?.id === created.id,
+      ),
+    );
+    expect(changed?.type).toBe("schedule.changed");
+    await call("/api/schedules/" + created.id, { method: "DELETE" });
+    await call("/api/sessions/" + session.id, { method: "DELETE" });
+    ws.close();
+  });
+
   it("reads and writes files for agent fs requests", async () => {
     const session = await createSession("fs");
     await call("/api/sessions/" + session.id + "/prompt", {

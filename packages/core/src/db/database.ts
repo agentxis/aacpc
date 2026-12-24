@@ -5,7 +5,10 @@ import { Migrator } from "@mikro-orm/migrations";
 import { MikroORM } from "@mikro-orm/sqlite";
 
 import { allSchemas } from "./entities.js";
-import { Migration20261224000000InitialSchema } from "./migrations.js";
+import {
+  Migration20261224000000InitialSchema,
+  Migration20261225000000ScheduleTasks,
+} from "./migrations.js";
 import { ensureCoreDirs } from "../paths.js";
 
 const NATIVE_ASSET = "better_sqlite3.node";
@@ -90,7 +93,7 @@ export async function openDatabase(
     dbName: dbPath,
     driverOptions: nativeBinding ? ({ nativeBinding } as never) : undefined,
     migrations: {
-      migrationsList: [Migration20261224000000InitialSchema],
+      migrationsList: [Migration20261224000000InitialSchema, Migration20261225000000ScheduleTasks],
       snapshot: false,
       snapshotOnMigrate: false,
     },

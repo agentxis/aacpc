@@ -199,6 +199,27 @@ export interface NewSessionInput {
   model?: string;
 }
 
+/** 定时任务投递到会话时记录在 user 事件上的来源。 */
+export interface SchedulePromptSource {
+  kind: "schedule";
+  scheduleId: string;
+  occurrenceAt?: string;
+}
+
+/** AgentManager.prompt 参数。 */
+export interface PromptParams {
+  sessionId: string;
+  text: string;
+  /** 写入 user 事件 data 的来源信息。 */
+  source?: SchedulePromptSource;
+  /** 仅本次 prompt 生效的权限策略，结束后恢复。 */
+  permissionPolicy?: PermissionPolicy;
+  /** 无人值守时 elicitation 直接取消，不等待浏览器。 */
+  unattended?: boolean;
+  /** 在发送 ACP session/prompt 之前 await 的持久化确认回调。 */
+  onStart?: () => void | Promise<void>;
+}
+
 export interface AgentManagerOptions {
   dataDir: string;
   defaultCwd: string;

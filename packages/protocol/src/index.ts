@@ -58,6 +58,91 @@ export interface AgentView extends AgentConfig {
 
 export type DefaultPermissionPolicy = "ask" | "allow" | "deny";
 
+export type ScheduleStatus = "active" | "paused" | "ended";
+
+export type SchedulePermission = "default" | DefaultPermissionPolicy;
+
+export type ScheduleTiming =
+  | { kind: "at" }
+  | { kind: "after"; afterSeconds: number }
+  | { kind: "every"; everySeconds: number }
+  | { kind: "daily"; time: string; timeZone: string }
+  | { kind: "weekly"; time: string; timeZone: string; weekdays: number[] }
+  | { kind: "cron"; expression: string; timeZone: string }
+  | { kind: "rrule"; rrule: string };
+
+export type ScheduleTimingInput =
+  | { kind: "at"; at: string }
+  | { kind: "after"; afterSeconds: number }
+  | { kind: "every"; everySeconds: number }
+  | { kind: "daily"; time: string; timeZone: string }
+  | { kind: "weekly"; time: string; timeZone: string; weekdays: number[] }
+  | { kind: "cron"; expression: string; timeZone: string }
+  | { kind: "rrule"; rrule: string };
+
+export interface ScheduleTargetCreateInput {
+  agentId: string;
+  cwd?: string;
+  name?: string;
+  mode?: string;
+  model?: string;
+}
+
+export type ScheduleTarget =
+  | { kind: "session"; sessionId: string }
+  | { kind: "new_once"; agentId: string; cwd: string; name?: string; mode?: string; model?: string }
+  | { kind: "new"; agentId: string; cwd: string; name?: string; mode?: string; model?: string };
+
+export type ScheduleTargetInput =
+  | { kind: "session"; sessionId: string }
+  | ({ kind: "new_once" } & ScheduleTargetCreateInput)
+  | ({ kind: "new" } & ScheduleTargetCreateInput);
+
+export interface ScheduleDeliveryView {
+  scheduledAt: string;
+  deliveredAt: string;
+  targetSessionId: string;
+}
+
+export interface ScheduleTaskView {
+  id: string;
+  title: string;
+  prompt: string;
+  timing: ScheduleTiming;
+  scheduledAt: string;
+  target: ScheduleTarget;
+  status: ScheduleStatus;
+  permission: SchedulePermission;
+  createdAt: string;
+  updatedAt: string;
+  pendingDelivery?: { targetSessionId: string };
+  lastDelivery?: ScheduleDeliveryView;
+  lastError?: string;
+}
+
+export interface CreateScheduleRequest {
+  title: string;
+  prompt: string;
+  timing: ScheduleTimingInput;
+  target: ScheduleTargetInput;
+  permission?: SchedulePermission;
+}
+
+export interface UpdateScheduleRequest {
+  title?: string;
+  prompt?: string;
+  timing?: ScheduleTimingInput;
+  target?: ScheduleTargetInput;
+  permission?: SchedulePermission;
+  active?: boolean;
+  expectedUpdatedAt?: string;
+}
+
+export interface ScheduleRunResponse {
+  admitted: boolean;
+  task?: ScheduleTaskView;
+}
+
 export type AppLanguage = "auto" | "ar" | "zh" | "en" | "fr" | "ru" | "es";
 
 export interface AppConfig {
@@ -177,6 +262,8 @@ export type ServerEvent =
       at: string;
       promptId: string;
       blocks: { type: "text"; text: string }[];
+      source?: "schedule";
+      scheduleId?: string;
     }
   | {
       type: "session.turn";
@@ -262,6 +349,13 @@ export type ServerEvent =
       at: string;
       stream: "stdout" | "stderr";
       line: string;
+    }
+  | {
+      type: "schedule.changed";
+      seq: number;
+      at: string;
+      task?: ScheduleTaskView;
+      deletedId?: string;
     };
 
 type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;

@@ -14,6 +14,7 @@ import { AcpConnection } from "./acp-connection.js";
 import { AgentConfigStore } from "./agents-store.js";
 import { SessionStore } from "./sessions-store.js";
 import { WorkspaceStore } from "./workspace-store.js";
+import type { SqliteDatabase } from "./db/database.js";
 import {
   checkAgentAvailable,
   getAllRegistryAgents,
@@ -33,6 +34,7 @@ import type {
   EventQuery,
   PermissionPolicy,
   PermissionRequest,
+  PromptParams,
   SessionEvent,
   SessionEventInput,
   SessionEventPage,
@@ -66,6 +68,12 @@ export class AgentManager {
     (response: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }) => void
   >();
   private readonly pendingElicitationData = new Map<string, ElicitationRequest>();
+  /** 每个 ACP 连接当前已创建或已加载的 session 集合。 */
+  private readonly attachedSessions = new Map<string, Set<string>>();
+  /** 仅本次 prompt 生效的权限策略覆盖。 */
+  private readonly permissionOverrides = new Map<string, PermissionPolicy>();
+  /** 无人值守 prompt 进行中的会话：elicitation 直接取消。 */
+  private readonly unattendedSessions = new Set<string>();
   /** 串行处理 agent 发来的 session/update，保证事件按到达顺序写入。 */
   private updateChain: Promise<void> = Promise.resolve();
 
@@ -80,6 +88,25 @@ export class AgentManager {
   async ready(): Promise<void> {
     await this.sessions.ready;
     await this.workspaces.ready;
+  }
+
+  /** 服务重启后把上次进程遗留的 RUNNING 会话收敛为 OPEN。 */
+  async prepareAfterRestart(): Promise<void> {
+    const sessions = await this.sessions.list();
+    for (const session of sessions) {
+      if (session.status === "RUNNING") {
+        await this.updateStatus(session.id, { status: "OPEN" });
+      }
+    }
+  }
+
+  /** 共享的 SQLite 连接，供 ScheduleStore 复用。 */
+  async database(): Promise<SqliteDatabase> {
+    return this.sessions.database();
+  }
+
+  defaultCwd(): string {
+    return this.options.defaultCwd;
   }
 
   private seedDefaults(): void {
@@ -141,7 +168,10 @@ export class AgentManager {
   private async connect(name: string): Promise<AcpConnection> {
     const live = this.connections.get(name);
     if (live?.alive) return live;
-    if (live) this.connections.delete(name);
+    if (live) {
+      this.connections.delete(name);
+      this.attachedSessions.delete(name);
+    }
 
     const config = this.agentsStore.get(name);
     if (!config) throw new Error("未配置 agent：" + name);
@@ -187,13 +217,17 @@ export class AgentManager {
       onElicitation: (request) => this.requestElicitation(request),
       onStderr: (line) => this.options.log?.("debug", "[" + name + "] " + line),
       onExit: (code, signal) => {
-        if (this.connections.get(name) === connection) this.connections.delete(name);
+        if (this.connections.get(name) === connection) {
+          this.connections.delete(name);
+          this.attachedSessions.delete(name);
+        }
         void this.handleAgentExit(name, code, signal);
       },
       log: this.options.log,
     });
 
     this.connections.set(name, connection);
+    this.attachedSessions.set(name, new Set());
     return connection;
   }
 
@@ -234,7 +268,10 @@ export class AgentManager {
   }
 
   private async requestPermission(request: RequestPermissionRequest): Promise<string | null> {
-    const policy = this.options.getPermissionPolicy?.() ?? "ask";
+    const policy =
+      this.permissionOverrides.get(request.sessionId) ??
+      this.options.getPermissionPolicy?.() ??
+      "ask";
     if (policy !== "ask") {
       const optionId = selectPolicyOption(request.options, policy);
       await this.appendNotice(
@@ -279,9 +316,14 @@ export class AgentManager {
   ): Promise<CreateElicitationResponse> {
     const requestId = randomUUID();
     const record = request as unknown as Record<string, unknown>;
+    const sessionId = typeof record.sessionId === "string" ? record.sessionId : "";
+    if (this.unattendedSessions.has(sessionId)) {
+      await this.appendNotice(sessionId, "定时任务无人值守，已自动取消提问");
+      return { action: "cancel" } as CreateElicitationResponse;
+    }
     const payload: ElicitationRequest = {
       requestId,
-      sessionId: typeof record.sessionId === "string" ? record.sessionId : "",
+      sessionId,
       message: String(record.message ?? ""),
       mode: record.mode,
       requestedSchema: record.requestedSchema,
@@ -371,11 +413,12 @@ export class AgentManager {
       lastSeq: 0,
     };
     const saved = await this.sessions.upsert(session);
+    this.markAttached(input.agentName, sessionId);
     this.options.emit("session.status", { session: saved });
     return saved;
   }
 
-  async prompt(params: { sessionId: string; text: string }): Promise<SessionRecord> {
+  async prompt(params: PromptParams): Promise<SessionRecord> {
     const text = params.text?.trim();
     if (!text) throw new Error("消息不能为空");
     const session = await this.sessions.get(params.sessionId);
@@ -383,49 +426,100 @@ export class AgentManager {
     if (session.status === "RUNNING") throw new Error("该会话正在运行中");
 
     const connection = await this.connect(session.agentName);
-    if (session.status === "CLOSED") {
-      try {
-        const loaded = await connection.loadSession(session.id, session.cwd);
-        if (!loaded) throw new Error("agent 不支持 loadSession");
-        if (loaded.configOptions) {
-          await this.updateStatus(session.id, { configOptions: loaded.configOptions });
-        }
-      } catch {
-        await this.updateStatus(session.id, { status: "ERROR", lastError: "会话无法恢复，请新建会话" });
-        throw new Error("会话无法恢复：agent 不支持 loadSession，请新建会话");
-      }
+    try {
+      await this.ensureSessionAttached(session, connection);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      await this.updateStatus(session.id, {
+        status: "ERROR",
+        lastError: "会话无法恢复，请新建会话",
+      });
+      throw new Error("会话无法恢复：" + reason + "，请新建会话");
     }
 
-    await this.updateChain;
-    const userEvent = await this.sessions.appendEvent(session.id, { kind: "user", text });
-    if (userEvent) {
-      this.options.emit("session.update", { sessionId: session.id, event: userEvent });
+    const previousPermission = this.permissionOverrides.get(session.id);
+    if (params.permissionPolicy !== undefined) {
+      this.permissionOverrides.set(session.id, params.permissionPolicy);
     }
-    await this.updateStatus(session.id, { status: "RUNNING", lastError: undefined });
+    if (params.unattended) this.unattendedSessions.add(session.id);
 
     try {
-      const response = await connection.prompt(session.id, text);
       await this.updateChain;
-      const done = await this.sessions.appendEvent(session.id, {
-        kind: "done",
-        text: String(response.stopReason),
-        data: response,
-      });
-      if (done) {
-        this.options.emit("session.update", { sessionId: session.id, event: done });
+      const eventInput: SessionEventInput = { kind: "user", text };
+      if (params.source) {
+        eventInput.data = {
+          source: params.source.kind,
+          scheduleId: params.source.scheduleId,
+          occurrenceAt: params.source.occurrenceAt,
+        };
       }
-      await this.updateStatus(session.id, { status: "OPEN", stopReason: String(response.stopReason) });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      await this.updateChain;
-      const failed = await this.sessions.appendEvent(session.id, { kind: "error", text: message });
-      if (failed) {
-        this.options.emit("session.update", { sessionId: session.id, event: failed });
+      const userEvent = await this.sessions.appendEvent(session.id, eventInput);
+      if (userEvent) {
+        this.options.emit("session.update", { sessionId: session.id, event: userEvent });
       }
-      await this.updateStatus(session.id, { status: "ERROR", lastError: message });
+      await this.updateStatus(session.id, { status: "RUNNING", lastError: undefined });
+
+      try {
+        if (params.onStart) await params.onStart();
+        const response = await connection.prompt(session.id, text);
+        await this.updateChain;
+        const done = await this.sessions.appendEvent(session.id, {
+          kind: "done",
+          text: String(response.stopReason),
+          data: response,
+        });
+        if (done) {
+          this.options.emit("session.update", { sessionId: session.id, event: done });
+        }
+        await this.updateStatus(session.id, {
+          status: "OPEN",
+          stopReason: String(response.stopReason),
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await this.updateChain;
+        const failed = await this.sessions.appendEvent(session.id, { kind: "error", text: message });
+        if (failed) {
+          this.options.emit("session.update", { sessionId: session.id, event: failed });
+        }
+        await this.updateStatus(session.id, { status: "ERROR", lastError: message });
+      }
+    } finally {
+      if (params.permissionPolicy !== undefined) {
+        if (previousPermission === undefined) this.permissionOverrides.delete(session.id);
+        else this.permissionOverrides.set(session.id, previousPermission);
+      }
+      if (params.unattended) this.unattendedSessions.delete(session.id);
     }
 
     return (await this.sessions.get(session.id))!;
+  }
+
+  private markAttached(agentName: string, sessionId: string): void {
+    let sessions = this.attachedSessions.get(agentName);
+    if (!sessions) {
+      sessions = new Set();
+      this.attachedSessions.set(agentName, sessions);
+    }
+    sessions.add(sessionId);
+  }
+
+  private detachSession(session: SessionRecord): void {
+    this.attachedSessions.get(session.agentName)?.delete(session.id);
+  }
+
+  /** 确保当前 ACP 连接上存在该 session；重启后首次 prompt 会按需 session/load。 */
+  private async ensureSessionAttached(
+    session: SessionRecord,
+    connection: AcpConnection,
+  ): Promise<void> {
+    if (this.attachedSessions.get(session.agentName)?.has(session.id)) return;
+    const loaded = await connection.loadSession(session.id, session.cwd);
+    if (!loaded) throw new Error("agent 不支持 loadSession");
+    if (loaded.configOptions) {
+      await this.updateStatus(session.id, { configOptions: loaded.configOptions });
+    }
+    this.markAttached(session.agentName, session.id);
   }
 
   async cancel(sessionId: string): Promise<SessionRecord> {
@@ -441,6 +535,7 @@ export class AgentManager {
     if (!session) throw new Error("会话不存在");
     const connection = this.connections.get(session.agentName);
     if (connection?.alive) await connection.closeSession(sessionId).catch(() => undefined);
+    this.detachSession(session);
     return (await this.updateStatus(sessionId, { status: "CLOSED" }))!;
   }
 
@@ -453,6 +548,7 @@ export class AgentManager {
     if (loaded.configOptions) {
       await this.updateStatus(session.id, { configOptions: loaded.configOptions });
     }
+    this.markAttached(session.agentName, session.id);
     return (await this.updateStatus(session.id, { status: "OPEN", lastError: undefined }))!;
   }
 
@@ -504,6 +600,7 @@ export class AgentManager {
         configOptions: loaded.configOptions ?? saved.configOptions,
         lastError: undefined,
       });
+      this.markAttached(input.agentName, input.sessionId);
       const result = updated ?? saved;
       this.options.emit("session.status", { session: result });
       return result;
@@ -519,6 +616,7 @@ export class AgentManager {
     if (session.status === "RUNNING") await this.cancel(sessionId).catch(() => undefined);
     const connection = this.connections.get(session.agentName);
     if (connection?.alive) await connection.closeSession(sessionId).catch(() => undefined);
+    this.detachSession(session);
     return { ok: await this.sessions.delete(sessionId) };
   }
 
@@ -604,6 +702,7 @@ export class AgentManager {
       connection.close();
       this.connections.delete(name);
     }
+    this.attachedSessions.delete(name);
     const sessions = await this.sessions.list();
     for (const session of sessions) {
       if (session.agentName === name && session.status !== "CLOSED") {

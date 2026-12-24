@@ -171,6 +171,21 @@ test("设置页保存默认 Agent、模型与权限", async ({ page }) => {
   await expect(page.getByText("设置已保存").first()).toBeVisible();
 });
 
+test("定时任务页面可以创建并删除任务", async ({ page }) => {
+  await page.goto(url);
+  await page.getByRole("link", { name: "定时任务" }).click();
+  await expect(page.getByRole("heading", { name: "定时任务" })).toBeVisible();
+  await page.getByRole("button", { name: "新建任务" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("标题").fill("e2e 定时任务");
+  await dialog.getByLabel("Prompt").fill("e2e scheduled prompt");
+  await dialog.getByRole("button", { name: "保存" }).click();
+  await expect(page.getByText("e2e 定时任务")).toBeVisible();
+  await page.getByRole("button", { name: "删除" }).click();
+  await expect(page.getByText("e2e 定时任务")).toHaveCount(0);
+});
+
 test("设置页切换界面语言为英文并持久化", async ({ page }) => {
   await page.goto(url);
   await page.getByRole("link", { name: "设置" }).click();
