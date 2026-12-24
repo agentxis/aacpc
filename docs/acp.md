@@ -45,7 +45,8 @@ clientCapabilities: {
 - 默认权限策略为 `ask`；设置中可显式选择 `allow`（优先 `allow_once`，否则其他 `allow_*`）或 `deny`（优先
   `reject_once`，否则其他 `reject_*`，不可用时取消）。自动处理会向会话时间线追加一条 notice。
 - 表单 Elicitation 支持字符串 / 数字 / 布尔 / 枚举字段；枚举支持 `enum` + `enumNames` 与 ACP 规范中的
-  `oneOf: [{ const, title }]`。必填字段未填写时不会提交。
+  `oneOf: [{ const, title }]`；`type: "array"` + `items.anyOf` / `items.oneOf` / `items.enum` 渲染为多选复选框组并以
+  `string[]` 提交。必填字段未填写（多选为空数组也视为缺少）时不会提交，可选的空数组不会出现在提交内容中。
 
 ## 导入已有会话
 
