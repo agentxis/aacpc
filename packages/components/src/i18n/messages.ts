@@ -74,7 +74,9 @@ const zh = {
   "acp.chat.status.pending": "等待中",
   "acp.chat.status.inProgress": "运行中",
   "acp.chat.status.completed": "完成",
-  "acp.chat.status.failed": "失败"
+  "acp.chat.status.failed": "失败",
+  "acp.chat.copy": "复制",
+  "acp.chat.copied": "已复制"
 } as const;
 
 type MessageKey = keyof typeof zh;
@@ -153,7 +155,9 @@ const en: Record<MessageKey, string> = {
   "acp.chat.status.pending": "Pending",
   "acp.chat.status.inProgress": "Running",
   "acp.chat.status.completed": "Completed",
-  "acp.chat.status.failed": "Failed"
+  "acp.chat.status.failed": "Failed",
+  "acp.chat.copy": "Copy",
+  "acp.chat.copied": "Copied"
 };
 
 const ar: Record<MessageKey, string> = {
@@ -230,7 +234,9 @@ const ar: Record<MessageKey, string> = {
   "acp.chat.status.pending": "قيد الانتظار",
   "acp.chat.status.inProgress": "قيد التشغيل",
   "acp.chat.status.completed": "مكتمل",
-  "acp.chat.status.failed": "فشل"
+  "acp.chat.status.failed": "فشل",
+  "acp.chat.copy": "نسخ",
+  "acp.chat.copied": "تم النسخ"
 };
 
 const fr: Record<MessageKey, string> = {
@@ -307,7 +313,9 @@ const fr: Record<MessageKey, string> = {
   "acp.chat.status.pending": "En attente",
   "acp.chat.status.inProgress": "En cours",
   "acp.chat.status.completed": "Terminé",
-  "acp.chat.status.failed": "Échoué"
+  "acp.chat.status.failed": "Échoué",
+  "acp.chat.copy": "Copier",
+  "acp.chat.copied": "Copié"
 };
 
 const ru: Record<MessageKey, string> = {
@@ -384,7 +392,9 @@ const ru: Record<MessageKey, string> = {
   "acp.chat.status.pending": "Ожидание",
   "acp.chat.status.inProgress": "Выполняется",
   "acp.chat.status.completed": "Готово",
-  "acp.chat.status.failed": "Ошибка"
+  "acp.chat.status.failed": "Ошибка",
+  "acp.chat.copy": "Копировать",
+  "acp.chat.copied": "Скопировано"
 };
 
 const es: Record<MessageKey, string> = {
@@ -461,7 +471,9 @@ const es: Record<MessageKey, string> = {
   "acp.chat.status.pending": "Pendiente",
   "acp.chat.status.inProgress": "En curso",
   "acp.chat.status.completed": "Completado",
-  "acp.chat.status.failed": "Fallido"
+  "acp.chat.status.failed": "Fallido",
+  "acp.chat.copy": "Copiar",
+  "acp.chat.copied": "Copiado"
 };
 
 export const acpMessages: Record<Locale, Record<string, string>> = { ar, zh, en, fr, ru, es };

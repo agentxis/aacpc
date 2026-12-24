@@ -38,7 +38,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "../ui/item";
-import { Message, MessageContent } from "../ui/message";
+import { Message, MessageContent, MessageFooter } from "../ui/message";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -62,6 +62,7 @@ import {
 import { cn } from "../../lib/utils";
 import { useI18n } from "../../i18n";
 import { AcpElicitationCard, type ElicitationRequestView } from "./elicitation";
+import { AcpCopyButton } from "./copy-button";
 import { AcpMarkdown } from "./markdown";
 import type {
   PendingPermissionView,
@@ -193,19 +194,7 @@ function TimelineRow({
         </Message>
       );
     case "agent":
-      return (
-        <Message align="start">
-          <MessageContent>
-            <Bubble align="start" variant="muted">
-              <BubbleContent>
-                <AcpMarkdown streaming={item.streaming} animate={animate}>
-                  {item.text}
-                </AcpMarkdown>
-              </BubbleContent>
-            </Bubble>
-          </MessageContent>
-        </Message>
-      );
+      return <AgentMessage item={item} animate={animate} />;
     case "thought":
       return (
         <Message align="start">
@@ -294,6 +283,31 @@ function TimelineRow({
     default:
       return null;
   }
+}
+
+function AgentMessage({
+  item,
+  animate,
+}: {
+  item: Extract<TimelineItem, { kind: "agent" }>;
+  animate: boolean;
+}) {
+  return (
+    <Message align="start">
+      <MessageContent>
+        <Bubble align="start" variant="muted">
+          <BubbleContent>
+            <AcpMarkdown streaming={item.streaming} animate={animate}>
+              {item.text}
+            </AcpMarkdown>
+          </BubbleContent>
+        </Bubble>
+        <MessageFooter>
+          <AcpCopyButton text={item.text} />
+        </MessageFooter>
+      </MessageContent>
+    </Message>
+  );
 }
 
 function ToolRow({
