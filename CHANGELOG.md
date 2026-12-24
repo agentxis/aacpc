@@ -6,6 +6,26 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Agent messages now have a Copy button that copies the raw Markdown source, with Clipboard API support and an
+  `execCommand("copy")` fallback for non-secure (LAN HTTP) contexts; six-language labels are included.
+- Elicitation forms support MCP multi-select enum schemas (`type: "array"` with `items.anyOf` / `items.enum`),
+  rendering a checkbox group and submitting `string[]`.
+- Session and event persistence moved from full-file `sessions.json` rewrites to SQLite (MikroORM +
+  better-sqlite3, WAL): append-only transactional events, paged event API (`since` / `before` / `limit`),
+  gzip/br compression, lightweight session lists, and one-time idempotent migration of `sessions.json`, legacy
+  `sessions/` and `workspaces.json` with `.bak-<timestamp>` backups.
+- Web chat caches the 10 most recent sessions, loads only the latest event page first, loads older history while
+  scrolling up, fills reconnect gaps with `since`, normalizes events in O(n), and mounts collapsed trace/tool
+  content lazily.
+- Code blocks now copy through the same clipboard fallback, defer object URL revocation on download, show inline
+  success/failure feedback, and are hit-testable on LAN HTTP after emitting the missing `pointer-events-auto` CSS.
+- Session header prefers `configOptions` over the legacy `modes` selector so agents exposing both no longer show
+  two mode pickers.
+- The standalone SEA binary embeds the matching better-sqlite3 prebuild and loads it at runtime from the data
+  directory.
+
 ## [0.1.5] - 2026-12-23
 
 ### Changed
