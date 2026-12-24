@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AcpChatView } from "../src/components/acp/chat-view";
 
@@ -7,6 +7,17 @@ const baseProps = {
   prompting: false,
   onAnswerPermission: vi.fn(),
 } as const;
+
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  if (originalClipboard) {
+    Object.defineProperty(navigator, "clipboard", originalClipboard);
+  } else {
+    delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+  }
+});
 
 describe("AcpChatView", () => {
   it("renders the agent timeline without an ACP badge", () => {
@@ -63,5 +74,42 @@ describe("AcpChatView", () => {
     fireEvent.change(screen.getByLabelText("值 *"), { target: { value: "ok" } });
     fireEvent.click(screen.getByRole("button", { name: "提交" }));
     expect(onAnswerElicitation).toHaveBeenCalledWith("e1", "accept", { value: "ok" });
+  });
+
+  it("shows a copy button only on agent replies and copies the raw markdown", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const text = "# 标题\n\n```ts\nconst value = 1;\n```";
+    const { container } = render(
+      <AcpChatView
+        {...baseProps}
+        items={[
+          { id: "u1", kind: "user", text: "用户消息" },
+          { id: "t1", kind: "thought", text: "思考内容", streaming: false },
+          {
+            id: "tool1",
+            kind: "tool",
+            tool: {
+              toolCallId: "tc1",
+              title: "读取文件",
+              kind: "read",
+              status: "completed",
+              content: [],
+            },
+          },
+          { id: "a1", kind: "agent", text, streaming: false },
+        ]}
+        permissions={[]}
+      />,
+    );
+
+    const copyButtons = container.querySelectorAll('[data-slot="acp-copy-button"]');
+    expect(copyButtons).toHaveLength(1);
+    fireEvent.click(copyButtons[0]!);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(text));
+    expect(await screen.findByRole("button", { name: "已复制" })).toBeInTheDocument();
   });
 });
