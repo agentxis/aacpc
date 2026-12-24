@@ -120,6 +120,18 @@ test("Elicitation 选择在对话流中完成，且不阻塞切换会话", async
   await expect(page.getByText(/choice: B/)).toBeVisible();
 });
 
+test("小屏导航只打开一个非空的抽屉", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url);
+  await page.getByRole("button", { name: "打开导航" }).click();
+  const dialogs = page.getByRole("dialog");
+  await expect(dialogs).toHaveCount(1);
+  await expect(dialogs.getByRole("link", { name: "设置" })).toBeVisible();
+  await expect(
+    dialogs.getByRole("button", { name: "新建会话", exact: true }),
+  ).toBeVisible();
+});
+
 test("导入 agent 已有会话并展示对话框布局", async ({ page }) => {
   await page.goto(url);
   await page.getByRole("button", { name: "导入 agent 已有会话" }).click();

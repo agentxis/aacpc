@@ -50,7 +50,7 @@ import {
 import { Input } from "@aacpc/components/ui/input";
 import { ScrollArea } from "@aacpc/components/ui/scroll-area";
 import { Separator } from "@aacpc/components/ui/separator";
-import { Sheet, SheetContent, SheetTitle } from "@aacpc/components/ui/sheet";
+import { Sheet, SheetTitle } from "@aacpc/components/ui/sheet";
 import { Skeleton } from "@aacpc/components/ui/skeleton";
 import { Spinner } from "@aacpc/components/ui/spinner";
 import { Toaster } from "@aacpc/components/ui/sonner";
@@ -184,11 +184,14 @@ export function AppShell() {
         </main>
       </div>
 
-      <Sheet isOpen={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side={direction === "rtl" ? "right" : "left"} className="w-72 p-0">
-          <SheetTitle className="sr-only">{t("shell.nav")}</SheetTitle>
-          {sidebar}
-        </SheetContent>
+      <Sheet
+        isOpen={mobileOpen}
+        onOpenChange={setMobileOpen}
+        side={direction === "rtl" ? "right" : "left"}
+        className="w-72 p-0"
+      >
+        <SheetTitle className="sr-only">{t("shell.nav")}</SheetTitle>
+        {sidebar}
       </Sheet>
       <Toaster dir={direction} />
       {requestScopedElicitation ? (
