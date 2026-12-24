@@ -164,3 +164,120 @@ AACPC Web 界面 SHALL 为 AACPC 自有文案提供联合国六种官方语言�
 
 - **WHEN** 界面处于非中文语言且 agent 返回中文回复、工具名或权限选项名称
 - **THEN** 这些由 agent 提供的内容按原样展示
+
+### Requirement: Agent 消息复制按钮
+
+AACPC Web 界面 SHALL 在每条 agent 回复消息下方提供复制按钮，且 SHALL NOT 在用户消息、思考、工具调用等其他时间线项上显示。复制按钮 SHALL 复制该条回复的原始 Markdown 文本 `item.text`，保留 Markdown 标记、代码块等内容且不截断；复制成功后按钮 SHALL 短暂显示已复制状态。复制 SHALL 优先使用 `navigator.clipboard.writeText`；当 Clipboard API 不可用或 `writeText` 被拒绝时，SHALL 自动回退到临时 textarea 与 `document.execCommand("copy")`，并恢复原焦点、清理临时节点。复制按钮文案 SHALL 提供 zh/en/ar/fr/ru/es 六种语言。
+
+#### Scenario: 仅 agent 回复显示复制按钮
+
+- **WHEN** 时间线同时包含用户消息、思考、工具调用与 agent 回复
+- **THEN** 只有 agent 回复显示复制按钮
+
+#### Scenario: 复制原始 Markdown
+
+- **WHEN** 用户点击 agent 回复的复制按钮
+- **THEN** 复制内容为该消息完整的原始文本 `item.text`
+- **AND** Markdown 标记与代码块内容保持原样且不被截断
+- **AND** 按钮短暂显示已复制状态
+
+#### Scenario: 非安全上下文回退
+
+- **WHEN** 页面处于局域网 HTTP 等非安全上下文，`navigator.clipboard` 不可用或其 `writeText` 被拒绝
+- **THEN** 复制自动回退到 `document.execCommand("copy")`
+- **AND** 临时 textarea 被清理且原焦点恢复
+
+#### Scenario: 全部复制方式失败
+
+- **WHEN** Clipboard API 不可用或拒绝且 `document.execCommand("copy")` 也失败
+- **THEN** 复制操作返回失败且不显示已复制状态
+
+### Requirement: 代码块操作按钮可用性与降级
+
+AACPC Web 界面的代码块复制与下载按钮 SHALL 在真实鼠标点击下可被命中并触发操作；构建产物 SHALL 包含 Streamdown 操作栏依赖的 `pointer-events-auto` 工具类。代码块复制 SHALL 优先使用 `navigator.clipboard.writeText`，在 Clipboard API 不可用或 `writeText` 被拒绝时 SHALL 回退到 `document.execCommand("copy")`。代码块下载 SHALL 在触发下载后延迟释放其 Blob URL，不得在点击后同步回收。复制与下载的成功和失败 SHALL 通过可见的内联反馈或 toast 告知用户；代码块操作按钮标签与反馈文案 SHALL 提供 zh/en/ar/fr/ru/es 六种语言。
+
+#### Scenario: 操作按钮可被点击
+
+- **WHEN** 用户在局域网 HTTP 等非安全上下文打开包含代码块的回复
+- **THEN** 代码块复制与下载按钮接收真实鼠标点击并触发操作
+- **AND** 构建后的 CSS 包含 `.pointer-events-auto`
+
+#### Scenario: 非安全上下文复制回退
+
+- **WHEN** `navigator.clipboard` 不可用或其 `writeText` 拒绝复制
+- **THEN** 回退到 `document.execCommand("copy")` 完成复制
+- **AND** 成功后显示已复制反馈
+
+#### Scenario: 下载延迟释放 Blob URL
+
+- **WHEN** 用户点击代码块下载按钮
+- **THEN** 先触发文件下载
+- **AND** Blob URL 在延迟后才被 `URL.revokeObjectURL` 释放
+
+#### Scenario: 失败可见
+
+- **WHEN** 代码块复制或下载失败
+- **THEN** 界面显示复制失败或下载失败的内联反馈
+
+#### Scenario: 操作标签本地化
+
+- **WHEN** 界面语言切换为任一支持语言
+- **THEN** 代码块复制、下载与已复制标签显示对应语言文案
+
+### Requirement: Elicitation 多选字段
+
+AACPC Web 界面的 Elicitation 卡片 SHALL 支持 `type: "array"` 的多选枚举字段：选项来自 `items.anyOf`（带 `title` 的 `{ const, title }` 列表）或 `items.enum` 与可选 `items.enumNames`。该类字段 SHALL 渲染为复选框组并显示字段 `title` 与 `description`，支持 `default` 值，字段值 SHALL 为 `string[]`。提交时 SHALL 将选中的 const 值数组写入 `content[field]`。空数组 SHALL 视为缺失：必填字段为空数组时 SHALL NOT 允许提交，且提交内容 SHALL NOT 包含空数组。独立的 `question_N_custom` 等字符串字段与现有单选、布尔、数字、整数字段渲染 SHALL 保持不变。
+
+#### Scenario: 多选 anyOf 选项并提交数组
+
+- **WHEN** Elicitation schema 包含 `type: "array"` 且 `items.anyOf` 提供「选项 A」「选项 B」「选项 C」
+- **THEN** 界面渲染可勾选的选项组
+- **AND** 用户选中「选项 A」与「选项 C」并提交时，`content` 中对应字段为 `["A", "C"]`
+
+#### Scenario: items.enum 与 enumNames 多选
+
+- **WHEN** Elicitation schema 的数组字段使用 `items.enum` 与 `items.enumNames`
+- **THEN** 界面按 `enumNames` 显示选项标签并按 `enum` 值提交数组
+
+#### Scenario: 空数组视为缺失
+
+- **WHEN** 必填数组字段没有任何选项被选中
+- **THEN** 表单不提交
+- **AND** 可选数组字段为空数组时，提交内容不包含该字段
+
+#### Scenario: 保留自定义字符串字段
+
+- **WHEN** schema 同时包含 `question_0` 数组字段与 `question_0_custom` 字符串字段
+- **THEN** 用户填写的 `question_0_custom` 值仍按字符串提交
+
+### Requirement: 会话配置来源优先级
+
+AACPC Web 会话头部 SHALL 以 `configOptions` 字段作为会话配置的权威来源：当会话元数据存在 `configOptions` 字段时，SHALL 仅渲染 `configOptions` 对应的选择器，且 SHALL NOT 同时渲染 legacy `modes` 下拉框；仅当 `configOptions` 字段不存在且 `modes` 含可用模式时，SHALL 回退渲染 legacy 模式选择框；两者都不存在时 SHALL NOT 渲染模式/配置选择器。配置选择器 SHALL 使用受控值渲染，并在 `session/set_config_option` 响应同步或 `config_option_update` 更新会话状态后显示最新值。
+
+#### Scenario: configOptions 与 legacy modes 同时存在
+
+- **WHEN** 会话元数据同时包含 `configOptions`（含 `category: "mode"` 的模式项）与 legacy `modes`
+- **THEN** 会话头部只渲染一个来自 `configOptions` 的选择器
+- **AND** 不渲染 legacy `modes` 下拉框
+
+#### Scenario: 仅 legacy modes 存在
+
+- **WHEN** 会话元数据只有 legacy `modes` 而没有 `configOptions`
+- **THEN** 界面继续渲染 legacy 模式选择框
+- **AND** 选择模式触发原有的设置模式回调
+
+#### Scenario: 仅 configOptions 存在
+
+- **WHEN** 会话元数据只有 `configOptions` 而没有 legacy `modes`
+- **THEN** 界面正常渲染 `configOptions` 选择器
+
+#### Scenario: 两者都不存在
+
+- **WHEN** 会话元数据既没有 `configOptions` 也没有可用的 legacy `modes`
+- **THEN** 界面不渲染模式/配置选择器
+
+#### Scenario: 配置值同步
+
+- **WHEN** 用户切换配置项且会话元数据中的 `configOptions` 选中值随之更新
+- **THEN** 选择器显示新的当前值
+- **AND** legacy 模式选择框更新时同样显示新的当前模式

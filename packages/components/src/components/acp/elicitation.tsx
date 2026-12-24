@@ -5,7 +5,8 @@ import { useI18n } from "../../i18n";
 
 import { Button } from "../ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "../ui/card";
-import { Field, FieldLabel } from "../ui/field";
+import { Checkbox } from "../ui/checkbox";
+import { Field, FieldLabel, FieldTitle } from "../ui/field";
 import { Input } from "../ui/input";
 import {
   Select,
@@ -22,6 +23,13 @@ export interface ElicitationSchemaProperty {
   enum?: string[];
   enumNames?: string[];
   oneOf?: { const: string; title: string }[];
+  items?: {
+    type?: string;
+    anyOf?: { const: string; title?: string }[];
+    oneOf?: { const: string; title?: string }[];
+    enum?: string[];
+    enumNames?: string[];
+  };
   default?: unknown;
   minimum?: number;
   maximum?: number;
@@ -66,9 +74,7 @@ export function AcpElicitationCard({ request, onReply }: AcpElicitationCardProps
   const missingRequired = isUrl
     ? false
     : Object.entries(properties).some(
-        ([key]) =>
-          required.has(key) &&
-          (values[key] === undefined || values[key] === "" || values[key] === null),
+        ([key]) => required.has(key) && isEmptyValue(values[key]),
       ) || [...required].some((key) => !(key in properties) && values[key] === undefined);
 
   const submit = () => {
@@ -76,7 +82,7 @@ export function AcpElicitationCard({ request, onReply }: AcpElicitationCardProps
     if (missingRequired) return;
     const content: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(values)) {
-      if (value !== "" && value !== undefined) content[key] = value;
+      if (!isEmptyValue(value)) content[key] = value;
     }
     onReply(request.id, "accept", content);
   };
@@ -164,6 +170,35 @@ function ElicitationField({
           label: property.enumNames?.[index] || option,
         }))
       : [];
+  const multiChoices = property.type === "array" ? multiChoicesFor(property) : [];
+
+  if (property.type === "array" && multiChoices.length > 0) {
+    const selected = Array.isArray(value) ? value.map((item) => String(item)) : [];
+    return (
+      <Field aria-labelledby={id + "-label"} className="gap-2">
+        <FieldTitle id={id + "-label"}>{label}</FieldTitle>
+        {multiChoices.map((choice) => (
+          <Checkbox
+            key={choice.value}
+            isSelected={selected.includes(choice.value)}
+            onChange={(checked) => {
+              const next = checked
+                ? selected.includes(choice.value)
+                  ? selected
+                  : [...selected, choice.value]
+                : selected.filter((item) => item !== choice.value);
+              onChange(next);
+            }}
+          >
+            {choice.label}
+          </Checkbox>
+        ))}
+        {property.description ? (
+          <p className="text-xs text-muted-foreground">{property.description}</p>
+        ) : null}
+      </Field>
+    );
+  }
 
   if (choices.length > 0) {
     return (
@@ -247,4 +282,37 @@ function ElicitationField({
       ) : null}
     </Field>
   );
+}
+
+function isEmptyValue(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === "" ||
+    value === null ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+function multiChoicesFor(property: ElicitationSchemaProperty) {
+  const items = property.items;
+  if (!items) return [];
+  if (items.anyOf?.length) {
+    return items.anyOf.map((item) => ({
+      value: item.const,
+      label: item.title || item.const,
+    }));
+  }
+  if (items.oneOf?.length) {
+    return items.oneOf.map((item) => ({
+      value: item.const,
+      label: item.title || item.const,
+    }));
+  }
+  if (items.enum?.length) {
+    return items.enum.map((option, index) => ({
+      value: option,
+      label: items.enumNames?.[index] || option,
+    }));
+  }
+  return [];
 }

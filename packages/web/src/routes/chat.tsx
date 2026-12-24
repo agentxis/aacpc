@@ -25,7 +25,7 @@ import {
   AcpChatView,
   AcpComposer,
   AcpCwdPicker,
-  AcpSessionConfig,
+  AcpSessionConfigHeader,
   useI18n,
 } from "@aacpc/components";
 import { Alert, AlertDescription, AlertTitle } from "@aacpc/components/ui/alert";
@@ -385,34 +385,18 @@ function SessionView({ sessionId }: { sessionId: string }) {
           </div>
         </div>
 
-        <AcpSessionConfig
-          options={meta.configOptions}
+        <AcpSessionConfigHeader
+          configOptions={meta.configOptions}
+          modes={meta.modes}
           disabled={Boolean(meta.archivedAt) || meta.status === "closed"}
-          onChange={(configId, value) => setConfig.mutate({ configId, value })}
+          modeDisabled={Boolean(meta.archivedAt)}
+          onConfigChange={(configId, value) => setConfig.mutate({ configId, value })}
+          onModeChange={(modeId) => {
+            void api.setMode(sessionId, modeId).catch((error: unknown) =>
+              toast.error(error instanceof Error ? error.message : String(error)),
+            );
+          }}
         />
-
-        {meta.modes && meta.modes.availableModes.length > 0 ? (
-          <Select
-            selectedKey={meta.modes.currentModeId}
-            onSelectionChange={(key) => {
-              void api.setMode(sessionId, String(key)).catch((error: unknown) =>
-                toast.error(error instanceof Error ? error.message : String(error)),
-              );
-            }}
-            isDisabled={Boolean(meta.archivedAt)}
-          >
-            <SelectTrigger size="sm" className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {meta.modes.availableModes.map((mode) => (
-                <SelectItem key={mode.id} id={mode.id}>
-                  {mode.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : null}
 
         {meta.pinned ? <Pin className="size-3.5 text-primary" /> : null}
         {meta.archivedAt ? <Badge variant="outline">{t("shell.archived")}</Badge> : null}
