@@ -35,20 +35,45 @@ export interface NormalizedSession {
   final: boolean;
 }
 
+type TextItem = { kind: "agent" | "thought"; id: string; text: string; streaming: boolean };
+type ToolItem = { kind: "tool"; id: string; tool: ToolCallView; live?: boolean };
+type PlanItem =
+  | { kind: "plan"; id: string; planId: string; entries: PlanEntry[]; live?: boolean }
+  | { kind: "planMarkdown"; id: string; planId: string; text: string; live?: boolean };
+
 export function normalizeEvents(
   events: ServerEvent[],
   liveAfterSeq = Number.POSITIVE_INFINITY,
 ): NormalizedSession {
   const items: TimelineItem[] = [];
+  // 用 Map 索引避免 O(n²) 的 find；tool/message/plan 均按业务键定位。
+  const textItems = new Map<string, TextItem>();
+  const toolItems = new Map<string, ToolItem>();
+  const planItems = new Map<string, PlanItem>();
   let activeAgentId: string | null = null;
   let activeThoughtId: string | null = null;
   let final = false;
   let currentLive = false;
 
-  const push = (item: TimelineItem) => {
+  const push = <T extends TimelineItem>(item: T): T => {
     if (currentLive) item.live = true;
     items.push(item);
+    if (item.kind === "agent" || item.kind === "thought") {
+      textItems.set(item.kind + ":" + item.id, item);
+    } else if (item.kind === "tool") {
+      toolItems.set(item.tool.toolCallId, item);
+    } else if (item.kind === "plan" || item.kind === "planMarkdown") {
+      planItems.set(item.planId, item);
+    }
     return item;
+  };
+
+  const removePlan = (planId: string) => {
+    const existing = planItems.get(planId);
+    if (!existing) return;
+    const index = items.indexOf(existing);
+    if (index >= 0) items.splice(index, 1);
+    planItems.delete(planId);
   };
 
   const appendText = (
@@ -56,10 +81,10 @@ export function normalizeEvents(
     id: string,
     text: string,
   ): TimelineItem => {
-    const existing = items.find((item) => item.kind === kind && item.id === id);
-    if (existing && (existing.kind === "agent" || existing.kind === "thought")) {
+    const existing = textItems.get(kind + ":" + id);
+    if (existing) {
       existing.text += text;
-      if (currentLive) existing.live = true;
+      if (currentLive) (existing as TimelineItem).live = true;
       return existing;
     }
     return push({ kind, id, text, streaming: true });
@@ -123,18 +148,20 @@ export function normalizeEvents(
           }
           case "tool_call": {
             const tool = toToolView(update);
-            push({ kind: "tool", id: `tool-${tool.toolCallId}`, tool });
+            const existing = toolItems.get(tool.toolCallId);
+            if (existing) {
+              existing.tool = mergeTool(existing.tool, update);
+              if (currentLive) existing.live = true;
+            } else {
+              push({ kind: "tool", id: `tool-${tool.toolCallId}`, tool });
+            }
             activeAgentId = null;
             activeThoughtId = null;
             break;
           }
           case "tool_call_update": {
-            const existing = items.find(
-              (item) =>
-                item.kind === "tool" &&
-                item.tool.toolCallId === update.toolCallId,
-            );
-            if (existing && existing.kind === "tool") {
+            const existing = toolItems.get(update.toolCallId);
+            if (existing) {
               existing.tool = mergeTool(existing.tool, update);
               if (currentLive) existing.live = true;
             } else {
@@ -153,21 +180,12 @@ export function normalizeEvents(
           case "plan_update": {
             const plan = update.plan;
             if (plan.type === "items") {
-              const existing = items.find(
-                (item) =>
-                  (item.kind === "plan" || item.kind === "planMarkdown") &&
-                  item.planId === plan.planId,
-              );
+              const existing = planItems.get(plan.planId);
               if (existing && existing.kind === "plan") {
                 existing.entries = plan.entries;
-                if (currentLive) existing.live = true;
+                if (currentLive) (existing as TimelineItem).live = true;
               } else {
-                const index = items.findIndex(
-                  (item) =>
-                    (item.kind === "plan" || item.kind === "planMarkdown") &&
-                    item.planId === plan.planId,
-                );
-                if (index >= 0) items.splice(index, 1);
+                removePlan(plan.planId);
                 push({
                   kind: "plan",
                   id: `plan-${plan.planId}`,
@@ -176,15 +194,12 @@ export function normalizeEvents(
                 });
               }
             } else if (plan.type === "markdown") {
-              const existing = items.find(
-                (item) =>
-                  (item.kind === "plan" || item.kind === "planMarkdown") &&
-                  item.planId === plan.planId,
-              );
+              const existing = planItems.get(plan.planId);
               if (existing && existing.kind === "planMarkdown") {
                 existing.text = plan.content;
-                if (currentLive) existing.live = true;
+                if (currentLive) (existing as TimelineItem).live = true;
               } else {
+                removePlan(plan.planId);
                 push({
                   kind: "planMarkdown",
                   id: `plan-${plan.planId}`,
@@ -196,12 +211,7 @@ export function normalizeEvents(
             break;
           }
           case "plan_removed": {
-            const index = items.findIndex(
-              (item) =>
-                (item.kind === "plan" || item.kind === "planMarkdown") &&
-                item.planId === update.planId,
-            );
-            if (index >= 0) items.splice(index, 1);
+            removePlan(update.planId);
             break;
           }
           case "notice": {

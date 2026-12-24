@@ -7,7 +7,7 @@ AACPC 将应用配置、agent 配置、会话事件与工作区注册信息保�
 
 ### Requirement: 数据目录与文件布局
 
-AACPC SHALL 默认使用 ~/.aacpc 作为数据目录；当传入 --data-dir 时使用该路径，否则当 AACPC_HOME 已设置时使用它。数据目录 SHALL 包含 config.json、agents.json、sessions.json、workspaces.json 与 logs/aacpc.log。配置类 JSON 文件 SHALL 通过临时文件加改名的方式原子写入，数据目录权限 SHALL 为 0700，写入的配置文件权限 SHALL 为 0600。
+AACPC SHALL 默认使用 ~/.aacpc 作为数据目录；当传入 --data-dir 时使用该路径，否则当 AACPC_HOME 已设置时使用它。数据目录 SHALL 包含 aacpc.db（SQLite，WAL 模式）、config.json、agents.json、legacy 迁移后的 sessions.json/workspaces.json 备份与 logs/aacpc.log。数据目录权限 SHALL 为 0700，新建或写入的配置 JSON 与数据库文件权限 SHALL 为 0600。配置类 JSON 文件 SHALL 继续通过临时文件加改名的方式原子写入；SQLite 采用事务写入并启用 WAL、synchronous=NORMAL、busy_timeout 与 foreign_keys。
 
 #### Scenario: 默认数据目录
 
@@ -26,8 +26,8 @@ AACPC SHALL 默认使用 ~/.aacpc 作为数据目录；当传入 --data-dir 时�
 
 #### Scenario: 文件权限与原子写入
 
-- **WHEN** 系统保存配置、agent、会话或工作区 JSON
-- **THEN** 先写入临时文件再改名到目标文件
+- **WHEN** 系统保存 agent 配置或写入数据库
+- **THEN** 配置 JSON 先写入临时文件再改名到目标文件，数据库文件权限为 0600
 - **AND** 新建目录权限为 0700，新建文件权限为 0600
 
 ### Requirement: 应用配置
@@ -61,37 +61,43 @@ AACPC SHALL 在 config.json 中保存版本、language、theme、defaultCwd、de
 
 ### Requirement: 会话与事件存储
 
-AACPC SHALL 将每个会话的 id、名称、agent 名称、cwd、状态、mode、model、modes、configOptions、时间戳、归档/置顶状态和事件列表持久化到 sessions.json。事件 SHALL 包含唯一 id、单调递增的 seq 与 ISO 时间戳；同一会话内新事件的 seq SHALL 大于此前所有事件的 seq。用户 prompt、agent 消息/思考、工具调用、计划、完成与错误事件 SHALL 按发生顺序持久化，服务重启后 SHALL 能从 sessions.json 恢复会话与事件。
+AACPC SHALL 使用 SQLite 的 session 表保存每个会话的 id、名称、agent 名称、cwd、状态、mode、model、modes、configOptions、时间戳、stopReason、lastError、归档/置顶状态、事件数与最大 seq，并使用 session_event 表保存事件。事件表 SHALL 为 append-only，包含唯一 id、会话内单调递增的 seq、ISO 时间戳、kind、text、data 与 messageId，并具有 UNIQUE(session_id, seq) 约束与 ON DELETE CASCADE；同一会话内新事件的 seq SHALL 在事务内原子分配且大于此前所有事件的 seq。会话元数据与事件 SHALL 分离读取，列表与详情 SHALL NOT 加载事件。用户 prompt、agent 消息/思考、工具调用、计划、完成与错误事件 SHALL 按发生顺序持久化，服务重启后 SHALL 能恢复会话与事件。
 
 #### Scenario: 追加事件
 
 - **WHEN** 会话收到新的用户 prompt 或 agent 更新
-- **THEN** 系统为该事件分配比现有最大 seq 大 1 的序号并持久化
+- **THEN** 系统在事务内为该事件分配比现有最大 seq 大 1 的序号并插入事件行
+- **AND** 会话的 eventCount 与 lastSeq 同步递增
 
 #### Scenario: 重启恢复
 
 - **WHEN** 服务停止后重新启动
-- **THEN** 系统从 sessions.json 恢复已有会话与事件
+- **THEN** 系统从 aacpc.db 恢复已有会话与事件
 - **AND** 恢复后继续追加事件时 seq 仍保持递增
 
 #### Scenario: 会话状态与元数据
 
 - **WHEN** 会话被创建、运行、关闭、归档、置顶或重命名
-- **THEN** 对应的状态或元数据写入 sessions.json
+- **THEN** 对应的状态或元数据只更新 session 表，不重写事件
+
+#### Scenario: 删除会话级联清理事件
+
+- **WHEN** 用户删除一个会话
+- **THEN** 系统删除 session 行并级联删除其 session_event 行
 
 ### Requirement: 工作区汇总
 
-AACPC SHALL 在 workspaces.json 中保存已注册工作区的路径、名称与创建时间，并把已注册路径与由会话 cwd 推导出的未注册路径合并为工作区列表。工作区路径 SHALL 规范化展开 ~ 并解析为绝对路径；注册工作区 SHALL 要求路径存在且为目录；未提供名称时 SHALL 使用路径的 basename。工作区列表 SHALL 包含 registered 标记、非归档会话数、归档会话数与最近活动时间。
+AACPC SHALL 在 SQLite 的 workspace 表保存已注册工作区的路径、名称与创建时间，并把已注册路径与由会话 cwd 推导出的未注册路径合并为工作区列表。工作区路径 SHALL 规范化展开 ~ 并解析为绝对路径；注册工作区 SHALL 要求路径存在且为目录；未提供名称时 SHALL 使用路径的 basename。工作区列表 SHALL 包含 registered 标记、非归档会话数、归档会话数与最近活动时间。
 
 #### Scenario: 注册工作区
 
 - **WHEN** 用户注册一个存在的目录
-- **THEN** 系统将其写入 workspaces.json 并返回 registered 为 true 的工作区
+- **THEN** 系统将其写入 workspace 表并返回 registered 为 true 的工作区
 
 #### Scenario: 拒绝不存在的目录
 
 - **WHEN** 用户注册的路径不存在或不是目录
-- **THEN** 系统返回错误且不写入 workspaces.json
+- **THEN** 系统返回错误且不写入 workspace 表
 
 #### Scenario: 从会话推导工作区
 
@@ -106,5 +112,34 @@ AACPC SHALL 在 workspaces.json 中保存已注册工作区的路径、名称与
 #### Scenario: 移除注册不删除目录
 
 - **WHEN** 用户从工作区列表移除一个已注册路径
-- **THEN** 系统只从 workspaces.json 移除注册记录
+- **THEN** 系统只从 workspace 表移除注册记录
 - **AND** 磁盘上的目录保持不变
+
+### Requirement: 旧版 JSON 数据迁移
+
+AACPC SHALL 在首次打开数据库时幂等迁移旧版 sessions.json、legacy sessions/index.json 与 <id>.jsonl、以及 workspaces.json。迁移 SHALL 在单个 SQLite 事务内完成；导入前 SHALL 补齐缺失的事件 id 与时间戳、跳过损坏条目、按文件顺序重排重复或缺失的 seq；成功后 SHALL 在 kv 表写入迁移标记并把原文件重命名为 <file>.bak-<timestamp> 保留回滚能力；失败时 SHALL 整体回滚且不写标记，以便下次启动重试。只存在空库时 SHALL 记录迁移标记避免重复扫描。
+
+#### Scenario: 首次迁移 sessions.json
+
+- **WHEN** 数据目录存在 sessions.json 且数据库尚未记录迁移标记
+- **THEN** 系统在单事务内导入会话元数据与全部事件
+- **AND** 原 sessions.json 被重命名为 sessions.json.bak-<timestamp>
+- **AND** kv 表记录 migrated_from_json 标记
+
+#### Scenario: 重复 seq 与缺失字段归一化
+
+- **WHEN** sessions.json 中同一会话存在重复 seq、缺失 seq、缺失事件 id 或损坏条目
+- **THEN** 系统保留事件原始顺序并为缺失/冲突 seq 分配 lastSeq+1
+- **AND** 缺失 id 生成 UUID，损坏条目被跳过
+
+#### Scenario: 迁移幂等
+
+- **WHEN** 已迁移的服务再次启动
+- **THEN** 系统根据 kv 标记跳过导入
+- **AND** 会话与事件数量不重复增加
+
+#### Scenario: 迁移失败可重试
+
+- **WHEN** JSON 解析失败或导入事务失败
+- **THEN** 数据库不留下半成品且不写迁移标记
+- **AND** 原文件保持不变

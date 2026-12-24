@@ -72,7 +72,8 @@ export interface SessionEvent {
 
 export type SessionEventInput = Omit<SessionEvent, "id" | "at" | "seq">;
 
-export interface SessionState {
+/** 会话元数据（不含事件），从 SQLite 的 session 表读取。 */
+export interface SessionRecord {
   id: string;
   name: string;
   agentName: string;
@@ -84,11 +85,41 @@ export interface SessionState {
   configOptions?: SessionConfigOption[];
   createdAt: string;
   updatedAt: string;
-  events: SessionEvent[];
   stopReason?: string;
   lastError?: string;
   archivedAt?: string;
   pinned?: boolean;
+  eventCount: number;
+  lastSeq: number;
+}
+
+/** 旧版全量会话结构，仅用于迁移/导入等一次性场景。 */
+export interface SessionState extends Omit<SessionRecord, "eventCount" | "lastSeq"> {
+  events: SessionEvent[];
+}
+
+/** 写入会话时允许省略派生计数，由 store 负责补全。 */
+export interface SessionUpsertInput extends Omit<SessionRecord, "eventCount" | "lastSeq"> {
+  eventCount?: number;
+  lastSeq?: number;
+}
+
+export interface EventQuery {
+  /** 只返回 seq 大于该值的事件（增量补齐）。 */
+  since?: number;
+  /** 只返回 seq 小于该值的事件（向上加载更早历史）。 */
+  before?: number;
+  /** 最多返回条数，默认 200，最大 1000。 */
+  limit?: number;
+  /** 单页字节软上限，默认 1MB。 */
+  maxBytes?: number;
+}
+
+export interface SessionEventPage {
+  events: SessionEvent[];
+  hasMore: boolean;
+  oldestSeq: number | null;
+  newestSeq: number | null;
 }
 
 export interface PermissionOption {

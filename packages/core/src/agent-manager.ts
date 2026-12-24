@@ -30,11 +30,13 @@ import type {
   ElicitationRequest,
   ImportSessionInput,
   NewSessionInput,
+  EventQuery,
   PermissionPolicy,
   PermissionRequest,
   SessionEvent,
   SessionEventInput,
-  SessionState,
+  SessionEventPage,
+  SessionRecord,
   WorkspaceSummary,
 } from "./types.js";
 
@@ -64,12 +66,20 @@ export class AgentManager {
     (response: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }) => void
   >();
   private readonly pendingElicitationData = new Map<string, ElicitationRequest>();
+  /** 串行处理 agent 发来的 session/update，保证事件按到达顺序写入。 */
+  private updateChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: AgentManagerOptions) {
     this.agentsStore = new AgentConfigStore(options.dataDir);
-    this.sessions = new SessionStore(options.dataDir);
-    this.workspaces = new WorkspaceStore(options.dataDir, this.sessions);
+    this.sessions = new SessionStore(options.dataDir, { log: options.log });
+    this.workspaces = new WorkspaceStore(options.dataDir, this.sessions, options.log);
     this.seedDefaults();
+  }
+
+  /** 等待 SQLite 初始化与旧数据迁移完成。 */
+  async ready(): Promise<void> {
+    await this.sessions.ready;
+    await this.workspaces.ready;
   }
 
   private seedDefaults(): void {
@@ -105,8 +115,8 @@ export class AgentManager {
     return this.agentsStore.describe(entry.name, entry.config);
   }
 
-  removeConfig(name: string): boolean {
-    this.kill(name);
+  async removeConfig(name: string): Promise<boolean> {
+    await this.kill(name);
     return this.agentsStore.remove(name);
   }
 
@@ -163,20 +173,22 @@ export class AgentManager {
       env,
       cwd: this.options.defaultCwd,
       clientName: this.options.clientName || "AACPC",
-      onUpdate: (notification) => this.handleUpdate(notification),
+      onUpdate: (notification) => {
+        this.updateChain = this.updateChain
+          .then(() => this.handleUpdate(notification))
+          .catch((error: unknown) => {
+            this.options.log?.(
+              "error",
+              "处理 session/update 失败：" + (error instanceof Error ? error.message : String(error)),
+            );
+          });
+      },
       onPermission: (request) => this.requestPermission(request),
       onElicitation: (request) => this.requestElicitation(request),
       onStderr: (line) => this.options.log?.("debug", "[" + name + "] " + line),
       onExit: (code, signal) => {
         if (this.connections.get(name) === connection) this.connections.delete(name);
-        for (const session of this.sessions.list()) {
-          if (session.agentName === name && session.status !== "CLOSED") {
-            this.updateStatus(session.id, {
-              status: "CLOSED",
-              lastError: "agent 进程已退出（" + String(code ?? "?") + " / " + String(signal ?? "?") + "）",
-            });
-          }
-        }
+        void this.handleAgentExit(name, code, signal);
       },
       log: this.options.log,
     });
@@ -185,15 +197,27 @@ export class AgentManager {
     return connection;
   }
 
-  private handleUpdate(notification: SessionNotification): void {
-    const session = this.sessions.get(notification.sessionId);
+  private async handleAgentExit(name: string, code: number | null, signal: string | null): Promise<void> {
+    const sessions = await this.sessions.list();
+    for (const session of sessions) {
+      if (session.agentName === name && session.status !== "CLOSED") {
+        await this.updateStatus(session.id, {
+          status: "CLOSED",
+          lastError: "agent 进程已退出（" + String(code ?? "?") + " / " + String(signal ?? "?") + "）",
+        });
+      }
+    }
+  }
+
+  private async handleUpdate(notification: SessionNotification): Promise<void> {
+    const session = await this.sessions.get(notification.sessionId);
     if (!session) return;
     const update = notification.update as unknown as Record<string, unknown>;
     this.options.onRawUpdate?.(notification.sessionId, update);
 
     if (update.sessionUpdate === "config_option_update") {
-      this.updateStatus(notification.sessionId, {
-        configOptions: (update.configOptions ?? undefined) as SessionState["configOptions"],
+      await this.updateStatus(notification.sessionId, {
+        configOptions: (update.configOptions ?? undefined) as SessionRecord["configOptions"],
       });
       return;
     }
@@ -201,11 +225,10 @@ export class AgentManager {
     const event = eventFromUpdate(update);
     if (!event) return;
     if (event.kind === "current_mode" && event.text) {
-      this.updateStatus(notification.sessionId, { mode: event.text });
+      await this.updateStatus(notification.sessionId, { mode: event.text });
     }
-    const updated = this.sessions.appendEvent(notification.sessionId, event);
-    if (updated) {
-      const appended = updated.events[updated.events.length - 1];
+    const appended = await this.sessions.appendEvent(notification.sessionId, event);
+    if (appended) {
       this.options.emit("session.update", { sessionId: notification.sessionId, event: appended });
     }
   }
@@ -214,7 +237,7 @@ export class AgentManager {
     const policy = this.options.getPermissionPolicy?.() ?? "ask";
     if (policy !== "ask") {
       const optionId = selectPolicyOption(request.options, policy);
-      this.appendNotice(
+      await this.appendNotice(
         request.sessionId,
         policy === "allow"
           ? "已按默认权限策略自动允许：" + String(request.toolCall.title ?? "工具调用")
@@ -315,7 +338,7 @@ export class AgentManager {
     );
   }
 
-  async newSession(input: NewSessionInput): Promise<SessionState> {
+  async newSession(input: NewSessionInput): Promise<SessionRecord> {
     const cwd = this.normalizeCwd(input.cwd);
     const connection = await this.connect(input.agentName);
     const created = await connection.newSession(cwd);
@@ -332,7 +355,7 @@ export class AgentManager {
     }
 
     const now = new Date().toISOString();
-    const session: SessionState = {
+    const session: SessionRecord = {
       id: sessionId,
       name: input.name?.trim() || input.agentName + " · " + new Date().toLocaleString("zh-CN"),
       agentName: input.agentName,
@@ -344,17 +367,18 @@ export class AgentManager {
       configOptions,
       createdAt: now,
       updatedAt: now,
-      events: [],
+      eventCount: 0,
+      lastSeq: 0,
     };
-    this.sessions.upsert(session);
-    this.options.emit("session.status", { session });
-    return session;
+    const saved = await this.sessions.upsert(session);
+    this.options.emit("session.status", { session: saved });
+    return saved;
   }
 
-  async prompt(params: { sessionId: string; text: string }): Promise<SessionState> {
+  async prompt(params: { sessionId: string; text: string }): Promise<SessionRecord> {
     const text = params.text?.trim();
     if (!text) throw new Error("消息不能为空");
-    const session = this.sessions.get(params.sessionId);
+    const session = await this.sessions.get(params.sessionId);
     if (!session) throw new Error("会话不存在");
     if (session.status === "RUNNING") throw new Error("该会话正在运行中");
 
@@ -363,75 +387,73 @@ export class AgentManager {
       try {
         const loaded = await connection.loadSession(session.id, session.cwd);
         if (!loaded) throw new Error("agent 不支持 loadSession");
-        if (loaded.configOptions) this.updateStatus(session.id, { configOptions: loaded.configOptions });
+        if (loaded.configOptions) {
+          await this.updateStatus(session.id, { configOptions: loaded.configOptions });
+        }
       } catch {
-        this.updateStatus(session.id, { status: "ERROR", lastError: "会话无法恢复，请新建会话" });
+        await this.updateStatus(session.id, { status: "ERROR", lastError: "会话无法恢复，请新建会话" });
         throw new Error("会话无法恢复：agent 不支持 loadSession，请新建会话");
       }
     }
 
-    const userEvent = this.sessions.appendEvent(session.id, { kind: "user", text });
+    await this.updateChain;
+    const userEvent = await this.sessions.appendEvent(session.id, { kind: "user", text });
     if (userEvent) {
-      this.options.emit("session.update", {
-        sessionId: session.id,
-        event: userEvent.events[userEvent.events.length - 1],
-      });
+      this.options.emit("session.update", { sessionId: session.id, event: userEvent });
     }
-    this.updateStatus(session.id, { status: "RUNNING", lastError: undefined });
+    await this.updateStatus(session.id, { status: "RUNNING", lastError: undefined });
 
     try {
       const response = await connection.prompt(session.id, text);
-      const done = this.sessions.appendEvent(session.id, {
+      await this.updateChain;
+      const done = await this.sessions.appendEvent(session.id, {
         kind: "done",
         text: String(response.stopReason),
         data: response,
       });
       if (done) {
-        this.options.emit("session.update", {
-          sessionId: session.id,
-          event: done.events[done.events.length - 1],
-        });
+        this.options.emit("session.update", { sessionId: session.id, event: done });
       }
-      this.updateStatus(session.id, { status: "OPEN", stopReason: String(response.stopReason) });
+      await this.updateStatus(session.id, { status: "OPEN", stopReason: String(response.stopReason) });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const failed = this.sessions.appendEvent(session.id, { kind: "error", text: message });
+      await this.updateChain;
+      const failed = await this.sessions.appendEvent(session.id, { kind: "error", text: message });
       if (failed) {
-        this.options.emit("session.update", {
-          sessionId: session.id,
-          event: failed.events[failed.events.length - 1],
-        });
+        this.options.emit("session.update", { sessionId: session.id, event: failed });
       }
-      this.updateStatus(session.id, { status: "ERROR", lastError: message });
+      await this.updateStatus(session.id, { status: "ERROR", lastError: message });
     }
 
-    return this.sessions.get(session.id)!;
+    return (await this.sessions.get(session.id))!;
   }
 
-  async cancel(sessionId: string): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async cancel(sessionId: string): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = this.connections.get(session.agentName);
     if (connection?.alive) await connection.cancel(sessionId).catch(() => undefined);
-    return this.updateStatus(sessionId, { status: "OPEN" })!;
+    return (await this.updateStatus(sessionId, { status: "OPEN" }))!;
   }
 
-  async close(sessionId: string): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async close(sessionId: string): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = this.connections.get(session.agentName);
     if (connection?.alive) await connection.closeSession(sessionId).catch(() => undefined);
-    return this.updateStatus(sessionId, { status: "CLOSED" })!;
+    return (await this.updateStatus(sessionId, { status: "CLOSED" }))!;
   }
 
-  async reopen(sessionId: string): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async reopen(sessionId: string): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
     const loaded = await connection.loadSession(session.id, session.cwd);
     if (!loaded) throw new Error("agent 不支持 loadSession");
-    if (loaded.configOptions) this.updateStatus(session.id, { configOptions: loaded.configOptions });
-    return this.updateStatus(session.id, { status: "OPEN", lastError: undefined })!;
+    if (loaded.configOptions) {
+      await this.updateStatus(session.id, { configOptions: loaded.configOptions });
+    }
+    return (await this.updateStatus(session.id, { status: "OPEN", lastError: undefined }))!;
   }
 
   async listAgentSessions(agentName: string, cwd?: string): Promise<AgentSessionInfo[]> {
@@ -440,19 +462,20 @@ export class AgentManager {
     if (!listed) {
       throw new Error("该 agent 不支持 session/list，无法列出已有会话");
     }
-    return listed
-      .map((item) => ({
+    const listedSessions = await Promise.all(
+      listed.map(async (item) => ({
         sessionId: item.sessionId,
         title: item.title ?? undefined,
         cwd: item.cwd,
         updatedAt: item.updatedAt ?? undefined,
-        imported: Boolean(this.sessions.get(item.sessionId)),
-      }))
-      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+        imported: Boolean(await this.sessions.get(item.sessionId)),
+      })),
+    );
+    return listedSessions.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   }
 
-  async importSession(input: ImportSessionInput): Promise<SessionState> {
-    const existing = this.sessions.get(input.sessionId);
+  async importSession(input: ImportSessionInput): Promise<SessionRecord> {
+    const existing = await this.sessions.get(input.sessionId);
     if (existing) return existing;
     const connection = await this.connect(input.agentName);
     if (!connection.capabilities?.loadSession) {
@@ -460,7 +483,7 @@ export class AgentManager {
     }
     const cwd = this.normalizeCwd(input.cwd);
     const now = new Date().toISOString();
-    const session: SessionState = {
+    const session: SessionRecord = {
       id: input.sessionId,
       name: input.name?.trim() || input.agentName + " · 导入会话",
       agentName: input.agentName,
@@ -468,151 +491,164 @@ export class AgentManager {
       status: "OPEN",
       createdAt: input.createdAt || now,
       updatedAt: input.updatedAt || now,
-      events: [],
+      eventCount: 0,
+      lastSeq: 0,
     };
-    this.sessions.upsert(session);
+    const saved = await this.sessions.upsert(session);
     try {
       const loaded = await connection.loadSession(input.sessionId, cwd);
       if (!loaded) throw new Error("该 agent 不支持 session/load，无法导入已有会话");
-      const updated = this.sessions.update(input.sessionId, {
+      const updated = await this.sessions.update(input.sessionId, {
         status: "OPEN",
-        modes: loaded.modes ?? session.modes,
-        configOptions: loaded.configOptions ?? session.configOptions,
+        modes: loaded.modes ?? saved.modes,
+        configOptions: loaded.configOptions ?? saved.configOptions,
         lastError: undefined,
       });
-      const result = updated ?? session;
+      const result = updated ?? saved;
       this.options.emit("session.status", { session: result });
       return result;
     } catch (error) {
-      this.sessions.delete(input.sessionId);
+      await this.sessions.delete(input.sessionId);
       throw error;
     }
   }
 
   async deleteSession(sessionId: string): Promise<{ ok: boolean }> {
-    const session = this.sessions.get(sessionId);
+    const session = await this.sessions.get(sessionId);
     if (!session) return { ok: false };
     if (session.status === "RUNNING") await this.cancel(sessionId).catch(() => undefined);
     const connection = this.connections.get(session.agentName);
     if (connection?.alive) await connection.closeSession(sessionId).catch(() => undefined);
-    return { ok: this.sessions.delete(sessionId) };
+    return { ok: await this.sessions.delete(sessionId) };
   }
 
-  async archive(sessionId: string): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async archive(sessionId: string): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     if (session.archivedAt) return session;
     if (session.status === "RUNNING") await this.cancel(sessionId);
-    const afterCancel = this.sessions.get(sessionId)!;
+    const afterCancel = (await this.sessions.get(sessionId))!;
     if (afterCancel.status !== "CLOSED") await this.close(sessionId);
-    return this.updateStatus(sessionId, { archivedAt: new Date().toISOString(), pinned: false })!;
+    return (await this.updateStatus(sessionId, {
+      archivedAt: new Date().toISOString(),
+      pinned: false,
+    }))!;
   }
 
-  async unarchive(sessionId: string): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async unarchive(sessionId: string): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     if (!session.archivedAt) return session;
-    this.sessions.update(sessionId, { archivedAt: undefined });
+    await this.sessions.update(sessionId, { archivedAt: undefined });
     try {
       return await this.reopen(sessionId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return this.updateStatus(sessionId, { status: "CLOSED", lastError: message }) ?? session;
+      return (await this.updateStatus(sessionId, { status: "CLOSED", lastError: message })) ?? session;
     }
   }
 
-  async setPinned(sessionId: string, pinned: boolean): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async setPinned(sessionId: string, pinned: boolean): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     if (session.archivedAt && pinned) throw new Error("归档会话不能置顶");
-    return this.updateStatus(sessionId, { pinned })!;
+    return (await this.updateStatus(sessionId, { pinned }))!;
   }
 
-  async renameSession(sessionId: string, name: string): Promise<SessionState> {
+  async renameSession(sessionId: string, name: string): Promise<SessionRecord> {
     const trimmed = name.trim();
     if (!trimmed) throw new Error("会话名称不能为空");
-    return this.updateStatus(sessionId, { name: trimmed })!;
+    return (await this.updateStatus(sessionId, { name: trimmed }))!;
   }
 
-  async setMode(sessionId: string, modeId: string): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async setMode(sessionId: string, modeId: string): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
     await connection.setMode(sessionId, modeId);
-    return this.updateStatus(sessionId, { mode: modeId })!;
+    return (await this.updateStatus(sessionId, { mode: modeId }))!;
   }
 
-  async setModel(sessionId: string, modelId: string): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  async setModel(sessionId: string, modelId: string): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
     const configOptions = await connection.setModel(sessionId, modelId);
-    const patch: Partial<SessionState> = { model: modelId };
+    const patch: Partial<SessionRecord> = { model: modelId };
     if (configOptions !== undefined) patch.configOptions = configOptions;
-    return this.updateStatus(sessionId, patch)!;
+    return (await this.updateStatus(sessionId, patch))!;
   }
 
   async setConfigOption(
     sessionId: string,
     configId: string,
     value: string | boolean,
-  ): Promise<SessionState> {
-    const session = this.sessions.get(sessionId);
+  ): Promise<SessionRecord> {
+    const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
     const returned = await connection.setConfigOption(sessionId, configId, value);
-    const latest = this.sessions.get(sessionId);
+    const latest = await this.sessions.get(sessionId);
     if (!latest) throw new Error("会话不存在");
     const configOptions =
       returned ??
       (latest.configOptions || []).map((option) =>
         option.id === configId ? ({ ...option, currentValue: value } as typeof option) : option,
       );
-    return this.updateStatus(sessionId, { configOptions })!;
+    return (await this.updateStatus(sessionId, { configOptions }))!;
   }
 
-  kill(name: string): { ok: boolean } {
+  async kill(name: string): Promise<{ ok: boolean }> {
     const connection = this.connections.get(name);
     if (connection) {
       connection.close();
       this.connections.delete(name);
     }
-    for (const session of this.sessions.list()) {
+    const sessions = await this.sessions.list();
+    for (const session of sessions) {
       if (session.agentName === name && session.status !== "CLOSED") {
-        this.updateStatus(session.id, { status: "CLOSED", lastError: "agent 已被终止" });
+        await this.updateStatus(session.id, { status: "CLOSED", lastError: "agent 已被终止" });
       }
     }
     return { ok: true };
   }
 
-  listSessions(): SessionState[] {
+  listSessions(): Promise<SessionRecord[]> {
     return this.sessions.list();
   }
 
-  getSession(sessionId: string): SessionState | undefined {
+  getSession(sessionId: string): Promise<SessionRecord | undefined> {
     return this.sessions.get(sessionId);
   }
 
-  listWorkspaces(): WorkspaceSummary[] {
+  getEvents(sessionId: string, query?: EventQuery): Promise<SessionEventPage> {
+    return this.sessions.getEvents(sessionId, query);
+  }
+
+  async listWorkspaces(): Promise<WorkspaceSummary[]> {
     return this.workspaces.list();
   }
 
-  createWorkspace(path: string, name?: string): WorkspaceSummary {
+  createWorkspace(path: string, name?: string): Promise<WorkspaceSummary> {
     return this.workspaces.create(path, name);
   }
 
-  renameWorkspace(path: string, name: string): WorkspaceSummary {
+  renameWorkspace(path: string, name: string): Promise<WorkspaceSummary> {
     return this.workspaces.rename(path, name);
   }
 
-  removeWorkspace(path: string): { ok: boolean } {
+  removeWorkspace(path: string): Promise<{ ok: boolean }> {
     return this.workspaces.remove(path);
   }
 
-  stats(): AgentStats[] {
+  async stats(): Promise<AgentStats[]> {
     const map = new Map<string, AgentStats>();
-    for (const session of this.sessions.list()) {
-      const entry = map.get(session.agentName) || { agentName: session.agentName, sessions: 0, running: 0 };
+    for (const session of await this.sessions.list()) {
+      const entry = map.get(session.agentName) || {
+        agentName: session.agentName,
+        sessions: 0,
+        running: 0,
+      };
       entry.sessions += 1;
       if (session.status === "RUNNING") entry.running += 1;
       map.set(session.agentName, entry);
@@ -620,7 +656,7 @@ export class AgentManager {
     return [...map.values()].sort((a, b) => b.sessions - a.sessions);
   }
 
-  disposeAll(): void {
+  async disposeAll(): Promise<void> {
     for (const connection of this.connections.values()) connection.close();
     this.connections.clear();
     for (const resolve of this.pendingPermissions.values()) resolve(null);
@@ -629,20 +665,21 @@ export class AgentManager {
     for (const resolve of this.pendingElicitations.values()) resolve({ action: "cancel" });
     this.pendingElicitations.clear();
     this.pendingElicitationData.clear();
-    this.sessions.flush();
+    await this.updateChain.catch(() => undefined);
+    await this.sessions.close();
   }
 
-  private appendNotice(sessionId: string, text: string, data?: unknown): void {
-    const updated = this.sessions.appendEvent(sessionId, { kind: "notice", text, data });
-    if (!updated) return;
-    this.options.emit("session.update", {
-      sessionId,
-      event: updated.events[updated.events.length - 1],
-    });
+  private async appendNotice(sessionId: string, text: string, data?: unknown): Promise<void> {
+    const appended = await this.sessions.appendEvent(sessionId, { kind: "notice", text, data });
+    if (!appended) return;
+    this.options.emit("session.update", { sessionId, event: appended });
   }
 
-  private updateStatus(sessionId: string, patch: Partial<SessionState>): SessionState | undefined {
-    const session = this.sessions.update(sessionId, patch);
+  private async updateStatus(
+    sessionId: string,
+    patch: Partial<SessionRecord>,
+  ): Promise<SessionRecord | undefined> {
+    const session = await this.sessions.update(sessionId, patch);
     if (session) this.options.emit("session.status", { session });
     return session;
   }

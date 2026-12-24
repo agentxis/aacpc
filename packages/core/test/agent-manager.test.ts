@@ -18,10 +18,13 @@ function tempDir(prefix: string) {
   return dir;
 }
 
-async function waitFor<T>(fn: () => T | undefined, timeout = 5000): Promise<T> {
+async function waitFor<T>(
+  fn: () => T | undefined | Promise<T | undefined>,
+  timeout = 5000,
+): Promise<T> {
   const started = Date.now();
   while (Date.now() - started < timeout) {
-    const value = fn();
+    const value = await fn();
     if (value !== undefined) return value;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -63,11 +66,12 @@ describe("AgentManager", () => {
 
     const result = await manager.prompt({ sessionId: session.id, text: "hi" });
     expect(result.stopReason).toBe("end_turn");
-    expect(result.events.some((event) => event.kind === "user")).toBe(true);
-    expect(result.events.some((event) => event.kind === "agent_message")).toBe(true);
-    expect(result.events.some((event) => event.kind === "done")).toBe(true);
+    const { events: recorded } = await manager.getEvents(session.id);
+    expect(recorded.some((event) => event.kind === "user")).toBe(true);
+    expect(recorded.some((event) => event.kind === "agent_message")).toBe(true);
+    expect(recorded.some((event) => event.kind === "done")).toBe(true);
     expect(events.some((item) => item.method === "session.update")).toBe(true);
-    expect(manager.stats()).toEqual([{ agentName: "mock", sessions: 1, running: 0 }]);
+    expect(await manager.stats()).toEqual([{ agentName: "mock", sessions: 1, running: 0 }]);
   });
 
   it("applies configOptions returned by session/set_config_option", async () => {
@@ -81,7 +85,7 @@ describe("AgentManager", () => {
       "reasoning_effort",
       "context_window",
     ]);
-    expect(manager.getSession(session.id)?.configOptions?.map((option) => option.id)).toEqual([
+    expect((await manager.getSession(session.id))?.configOptions?.map((option) => option.id)).toEqual([
       "model",
       "reasoning_effort",
       "context_window",
@@ -121,7 +125,9 @@ describe("AgentManager", () => {
     const session = await manager.newSession({ agentName: "mock", cwd });
     await expect(manager.prompt({ sessionId: session.id, text: "   " })).rejects.toThrow("消息不能为空");
     const running = manager.prompt({ sessionId: session.id, text: "cancel quickly" });
-    await waitFor(() => (manager.getSession(session.id)?.status === "RUNNING" ? true : undefined));
+    await waitFor(async () =>
+      (await manager.getSession(session.id))?.status === "RUNNING" ? true : undefined,
+    );
     await expect(manager.prompt({ sessionId: session.id, text: "second" })).rejects.toThrow(
       "该会话正在运行中",
     );
@@ -137,7 +143,8 @@ describe("AgentManager", () => {
     expect(request.options.map((option) => option.optionId)).toEqual(["allow", "reject"]);
     manager.permissionReply({ requestId: request.requestId, optionId: "allow" });
     const result = await pending;
-    expect(result.events.some((event) => event.kind === "tool_call_update")).toBe(true);
+    const { events: recorded } = await manager.getEvents(result.id);
+    expect(recorded.some((event) => event.kind === "tool_call_update")).toBe(true);
     expect(manager.pendingPermissionRequests(session.id)).toEqual([]);
   });
 
@@ -147,14 +154,16 @@ describe("AgentManager", () => {
     const session = await manager.newSession({ agentName: "mock", cwd });
     const allowResult = await manager.prompt({ sessionId: session.id, text: "tool allow" });
     expect(manager.pendingPermissionRequests(session.id)).toEqual([]);
-    expect(allowResult.events.some((event) => event.kind === "notice" && event.text?.includes("自动允许"))).toBe(true);
-    const completed = allowResult.events.find((event) => event.kind === "tool_call_update");
+    const allowEvents = (await manager.getEvents(allowResult.id)).events;
+    expect(allowEvents.some((event) => event.kind === "notice" && event.text?.includes("自动允许"))).toBe(true);
+    const completed = allowEvents.find((event) => event.kind === "tool_call_update");
     expect((completed?.data as { status?: string } | undefined)?.status).toBe("completed");
 
     policy = "deny";
     const denyResult = await manager.prompt({ sessionId: session.id, text: "tool deny" });
-    expect(denyResult.events.some((event) => event.kind === "notice" && event.text?.includes("自动拒绝"))).toBe(true);
-    const failed = [...denyResult.events].reverse().find((event) => event.kind === "tool_call_update");
+    const denyEvents = (await manager.getEvents(denyResult.id)).events;
+    expect(denyEvents.some((event) => event.kind === "notice" && event.text?.includes("自动拒绝"))).toBe(true);
+    const failed = [...denyEvents].reverse().find((event) => event.kind === "tool_call_update");
     expect((failed?.data as { status?: string } | undefined)?.status).toBe("failed");
   });
 
@@ -168,8 +177,9 @@ describe("AgentManager", () => {
     manager.elicitationReply({ requestId: request.requestId, action: "accept", content: { choice: "A" } });
     const result = await pending;
     expect(manager.pendingElicitationRequests(session.id)).toEqual([]);
+    const { events: recorded } = await manager.getEvents(result.id);
     expect(
-      result.events.some(
+      recorded.some(
         (event) => event.kind === "agent_message" && event.text?.includes("choice: A"),
       ),
     ).toBe(true);
@@ -179,24 +189,24 @@ describe("AgentManager", () => {
     const { manager, cwd } = createManager();
     const session = await manager.newSession({ agentName: "mock", cwd });
     await manager.prompt({ sessionId: session.id, text: "hi" });
-    const eventCount = manager.getSession(session.id)!.events.length;
+    const eventCount = (await manager.getEvents(session.id)).events.length;
 
     const closed = await manager.close(session.id);
     expect(closed.status).toBe("CLOSED");
-    expect(manager.getSession(session.id)!.events).toHaveLength(eventCount);
+    expect((await manager.getEvents(session.id)).events).toHaveLength(eventCount);
     const reopened = await manager.reopen(session.id);
     expect(reopened.status).toBe("OPEN");
 
     const archived = await manager.archive(session.id);
     expect(archived.archivedAt).toBeTruthy();
     expect(archived.status).toBe("CLOSED");
-    expect(manager.getSession(session.id)).toBeDefined();
+    expect(await manager.getSession(session.id)).toBeDefined();
     const unarchived = await manager.unarchive(session.id);
     expect(unarchived.archivedAt).toBeUndefined();
     expect(unarchived.status).toBe("OPEN");
 
     expect(await manager.deleteSession(session.id)).toEqual({ ok: true });
-    expect(manager.getSession(session.id)).toBeUndefined();
+    expect(await manager.getSession(session.id)).toBeUndefined();
     expect(await manager.deleteSession(session.id)).toEqual({ ok: false });
   });
 
@@ -214,7 +224,9 @@ describe("AgentManager", () => {
     });
     expect(imported.id).toBe("existing-session");
     expect(imported.name).toBe("导入的会话");
-    expect(imported.events.some((event) => event.kind === "agent_message")).toBe(true);
+    expect(
+      (await manager.getEvents(imported.id)).events.some((event) => event.kind === "agent_message"),
+    ).toBe(true);
     const after = await manager.listAgentSessions("mock");
     expect(after.find((item) => item.sessionId === "existing-session")?.imported).toBe(true);
     const again = await manager.importSession({ agentName: "mock", sessionId: "existing-session", cwd });

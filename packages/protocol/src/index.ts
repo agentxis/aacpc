@@ -100,6 +100,8 @@ export interface SessionMeta {
   archivedAt?: string;
   pinned?: boolean;
   error?: string;
+  eventCount?: number;
+  lastSeq?: number;
 }
 
 export interface AuthMethodView {
@@ -141,6 +143,15 @@ export interface ElicitationSchemaProperty {
 export interface ElicitationSchemaView {
   properties?: Record<string, ElicitationSchemaProperty>;
   required?: string[];
+}
+
+/** 会话事件分页响应；events 始终按 seq 升序。 */
+export interface SessionEventPage {
+  events: ServerEvent[];
+  /** 是否还有更多事件（方向取决于请求参数）。 */
+  hasMore: boolean;
+  oldestSeq: number | null;
+  newestSeq: number | null;
 }
 
 export interface AgentSessionView {

@@ -13,7 +13,12 @@ await build({
   outfile: resolve(packageDir, "dist/server/cli.js"),
   external: [
     "@agentclientprotocol/sdk",
+    "@mikro-orm/core",
+    "@mikro-orm/migrations",
+    "@mikro-orm/sqlite",
+    "better-sqlite3",
     "fastify",
+    "@fastify/compress",
     "@fastify/static",
     "@fastify/websocket",
     "ws",
