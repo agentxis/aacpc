@@ -6,6 +6,8 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Added
 
 - Host-level scheduled tasks in `@aacpc/core`: SQLite-backed `schedule_task` storage, `at` / `after` / `every` / `daily` / `weekly` / `cron` / `rrule` timing, `session` / `new_once` / `new` targets, task-level permission policies, missed-occurrence catch-up and restart recovery.
@@ -15,6 +17,7 @@ All notable changes to AACPC are documented here. The format follows
 ### Fixed
 
 - Restore ACP sessions lazily after a server restart (`session/load`) instead of sending prompts to session ids the new agent process does not know; stale `RUNNING` sessions are reset on startup.
+- Mobile navigation now opens a single non-empty sidebar drawer instead of nested overlays.
 
 ## [0.1.6] - 2026-12-24
 
