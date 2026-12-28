@@ -203,6 +203,14 @@ npm test
 
 npm 与二进制发布流程见 [RELEASING.md](RELEASING.md)。
 
+## 交流群
+
+使用微信或企业微信扫码加入 **AACPC 交流学习 1 群**：
+
+<img src="docs/assets/wechat-group.jpg" alt="AACPC 交流学习 1 群二维码" width="320" />
+
+> 二维码有效期至 2027-01-04。
+
 ## 贡献
 
 欢迎 Issue 与 PR。提交前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，并遵守
