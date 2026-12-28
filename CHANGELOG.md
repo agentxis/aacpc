@@ -6,6 +6,16 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28
+
+### Added
+
+- Added the AACPC WeChat community group QR code to the Simplified Chinese README.
+
+### Changed
+
+- Core persistence migrated from MikroORM to Prisma 7: the SQLite schema and migrations now live under `packages/core/prisma`, stores use Prisma Client via the better-sqlite3 adapter, existing databases are baselined automatically, and the standalone SEA binary keeps embedding the native SQLite module.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added
