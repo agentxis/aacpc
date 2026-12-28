@@ -1,9 +1,5 @@
-import type { SqliteDatabase } from "./db/database.js";
+import type { PrismaClient } from "./generated/prisma/client.js";
 import type { ScheduleTask } from "./schedule-types.js";
-
-interface ScheduleRow {
-  task_json: string;
-}
 
 export type ScheduleStoreLog = (
   level: "debug" | "info" | "warn" | "error",
@@ -11,12 +7,12 @@ export type ScheduleStoreLog = (
 ) => void;
 
 export interface ScheduleDatabaseProvider {
-  database(): Promise<SqliteDatabase>;
+  database(): Promise<PrismaClient>;
 }
 
 /**
- * 定时任务存储。复用 SessionStore 已打开的 SQLite 连接，
- * 因此不需要第二次 MikroORM 初始化。
+ * 定时任务存储。复用 SessionStore 已打开的数据库连接，
+ * 因此不需要第二次 PrismaClient 初始化。
  */
 export class ScheduleStore {
   constructor(
@@ -24,18 +20,19 @@ export class ScheduleStore {
     private readonly log?: ScheduleStoreLog,
   ) {}
 
-  private async database(): Promise<SqliteDatabase> {
+  private async database(): Promise<PrismaClient> {
     return this.sessions.database();
   }
 
   async list(): Promise<ScheduleTask[]> {
     const db = await this.database();
-    const rows = db
-      .prepare(`select "task_json" from "schedule_task" order by "created_at" asc`)
-      .all() as unknown as ScheduleRow[];
+    const rows = await db.scheduleTask.findMany({
+      orderBy: { createdAt: "asc" },
+      select: { taskJson: true },
+    });
     const tasks: ScheduleTask[] = [];
     for (const row of rows) {
-      const parsed = parseTask(row.task_json);
+      const parsed = parseTask(row.taskJson);
       if (parsed) tasks.push(parsed);
       else this.log?.("warn", "跳过损坏的定时任务记录");
     }
@@ -44,11 +41,12 @@ export class ScheduleStore {
 
   async get(id: string): Promise<ScheduleTask | undefined> {
     const db = await this.database();
-    const row = db
-      .prepare(`select "task_json" from "schedule_task" where "id" = ?`)
-      .get(id) as ScheduleRow | undefined;
+    const row = await db.scheduleTask.findUnique({
+      where: { id },
+      select: { taskJson: true },
+    });
     if (!row) return undefined;
-    const parsed = parseTask(row.task_json);
+    const parsed = parseTask(row.taskJson);
     if (!parsed) this.log?.("warn", "跳过损坏的定时任务记录：" + id);
     return parsed;
   }
@@ -59,33 +57,27 @@ export class ScheduleStore {
       task.target.kind === "session"
         ? task.target.sessionId
         : (task.pendingDelivery?.targetSessionId ?? null);
-    db.prepare(
-      `insert into "schedule_task" ("id", "title", "status", "scheduled_at", "target_kind", "target_session_id", "task_json", "created_at", "updated_at")
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       on conflict("id") do update set
-         "title" = excluded."title",
-         "status" = excluded."status",
-         "scheduled_at" = excluded."scheduled_at",
-         "target_kind" = excluded."target_kind",
-         "target_session_id" = excluded."target_session_id",
-         "task_json" = excluded."task_json",
-         "updated_at" = excluded."updated_at"`,
-    ).run(
-      task.id,
-      task.title,
-      task.status,
-      task.scheduledAt,
-      task.target.kind,
+    const data = {
+      title: task.title,
+      status: task.status,
+      scheduledAt: task.scheduledAt,
+      targetKind: task.target.kind,
       targetSessionId,
-      JSON.stringify(task),
-      task.createdAt,
-      task.updatedAt,
-    );
+      taskJson: JSON.stringify(task),
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+    };
+    await db.scheduleTask.upsert({
+      where: { id: task.id },
+      create: { id: task.id, ...data },
+      update: data,
+    });
   }
 
   async delete(id: string): Promise<boolean> {
     const db = await this.database();
-    return db.prepare(`delete from "schedule_task" where "id" = ?`).run(id).changes > 0;
+    const result = await db.scheduleTask.deleteMany({ where: { id } });
+    return result.count > 0;
   }
 }
 

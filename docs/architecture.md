@@ -70,7 +70,7 @@ as closed.
 └─ logs/aacpc.log
 ```
 
-Session/event/workspace data lives in SQLite (`session`, `session_event`, `workspace`, `kv` tables; WAL + `synchronous=NORMAL`). Existing `sessions.json`, legacy `sessions/` and `workspaces.json` are imported once in a transaction and then renamed to `.bak-<timestamp>`. Config JSON files are still written atomically (temporary file + rename); directories use `0700` and files `0600`. Agent environment variables are
+Session/event/workspace data lives in SQLite (`session`, `session_event`, `workspace`, `kv` tables; WAL + `synchronous=NORMAL`). The schema and migrations are defined with Prisma in `packages/core/prisma`; the Prisma Client and the embedded migration SQL are generated at build time, and the runtime applies pending migrations transactionally while baselining databases created by older releases. Existing `sessions.json`, legacy `sessions/` and `workspaces.json` are imported once in a transaction and then renamed to `.bak-<timestamp>`. Config JSON files are still written atomically (temporary file + rename); directories use `0700` and files `0600`. Agent environment variables are
 never returned to the browser in plaintext. `config.json` also stores `defaultAgentId`, `defaultModel` and
 `defaultPermission` (`ask` / `allow` / `deny`).
 

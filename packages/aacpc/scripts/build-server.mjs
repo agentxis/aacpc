@@ -13,9 +13,8 @@ await build({
   outfile: resolve(packageDir, "dist/server/cli.js"),
   external: [
     "@agentclientprotocol/sdk",
-    "@mikro-orm/core",
-    "@mikro-orm/migrations",
-    "@mikro-orm/sqlite",
+    "@prisma/adapter-better-sqlite3",
+    "@prisma/client",
     "better-sqlite3",
     "fastify",
     "@fastify/compress",

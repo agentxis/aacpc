@@ -5,7 +5,8 @@ import { basename, resolve } from "node:path";
 import type { WorkspaceSummary } from "./types.js";
 import { corePaths } from "./paths.js";
 import type { SessionStore, SessionStoreLog } from "./sessions-store.js";
-import { backupJsonFile, readKv, writeKv, type SqliteDatabase } from "./db/database.js";
+import { backupJsonFile, readKv, writeKv } from "./db/database.js";
+import type { PrismaClient } from "./generated/prisma/client.js";
 
 interface WorkspaceRecord {
   path: string;
@@ -36,7 +37,7 @@ function requireDirectory(path: string): void {
 
 export class WorkspaceStore {
   readonly ready: Promise<void>;
-  private db!: SqliteDatabase;
+  private db!: PrismaClient;
 
   constructor(
     private readonly dataDir: string,
@@ -48,11 +49,11 @@ export class WorkspaceStore {
 
   private async init(): Promise<void> {
     this.db = await this.sessions.database();
-    this.migrateFromJson();
+    await this.migrateFromJson();
   }
 
-  private migrateFromJson(): void {
-    if (readKv(this.db, MIGRATION_KEY) !== undefined) return;
+  private async migrateFromJson(): Promise<void> {
+    if ((await readKv(this.db, MIGRATION_KEY)) !== undefined) return;
     const file = corePaths(this.dataDir).workspaces;
     if (existsSync(file)) {
       try {
@@ -63,19 +64,21 @@ export class WorkspaceStore {
                 Boolean(item) && typeof (item as WorkspaceRecord).path === "string",
             )
           : [];
-        this.db.transaction(() => {
-          const insert = this.db.prepare(
-            `insert or replace into "workspace" ("path", "name", "created_at") values (?, ?, ?)`,
-          );
-          for (const record of records) {
-            insert.run(
-              record.path,
-              record.name || defaultWorkspaceName(record.path),
-              record.createdAt || new Date().toISOString(),
-            );
-          }
-        })();
-        writeKv(this.db, MIGRATION_KEY, {
+        await this.db.$transaction(
+          async (tx) => {
+            for (const record of records) {
+              const name = record.name || defaultWorkspaceName(record.path);
+              const createdAt = record.createdAt || new Date().toISOString();
+              await tx.workspace.upsert({
+                where: { path: record.path },
+                create: { path: record.path, name, createdAt },
+                update: { name, createdAt },
+              });
+            }
+          },
+          { timeout: 60_000, maxWait: 30_000 },
+        );
+        await writeKv(this.db, MIGRATION_KEY, {
           at: new Date().toISOString(),
           source: "workspaces.json",
           count: records.length,
@@ -87,7 +90,7 @@ export class WorkspaceStore {
           "workspaces.json 解析失败，跳过导入：" +
             (error instanceof Error ? error.message : String(error)),
         );
-        writeKv(this.db, MIGRATION_KEY, {
+        await writeKv(this.db, MIGRATION_KEY, {
           at: new Date().toISOString(),
           source: "workspaces.json",
           error: "invalid_json",
@@ -95,15 +98,13 @@ export class WorkspaceStore {
       }
       return;
     }
-    writeKv(this.db, MIGRATION_KEY, { at: new Date().toISOString(), source: "empty" });
+    await writeKv(this.db, MIGRATION_KEY, { at: new Date().toISOString(), source: "empty" });
   }
 
   private async readRegistered(): Promise<WorkspaceRecord[]> {
     await this.ready;
-    const rows = this.db
-      .prepare(`select "path", "name", "created_at" from "workspace" order by "created_at" asc`)
-      .all() as { path: string; name: string; created_at: string }[];
-    return rows.map((row) => ({ path: row.path, name: row.name, createdAt: row.created_at }));
+    const rows = await this.db.workspace.findMany({ orderBy: { createdAt: "asc" } });
+    return rows.map((row) => ({ path: row.path, name: row.name, createdAt: row.createdAt }));
   }
 
   async list(): Promise<WorkspaceSummary[]> {
@@ -158,11 +159,11 @@ export class WorkspaceStore {
     const path = normalizeWorkspacePath(rawPath);
     requireDirectory(path);
     const name = (rawName || "").trim() || defaultWorkspaceName(path);
-    this.db
-      .prepare(
-        `insert into "workspace" ("path", "name", "created_at") values (?, ?, ?) on conflict("path") do update set "name" = excluded."name"`,
-      )
-      .run(path, name, new Date().toISOString());
+    await this.db.workspace.upsert({
+      where: { path },
+      create: { path, name, createdAt: new Date().toISOString() },
+      update: { name },
+    });
     const summary = (await this.list()).find((item) => item.path === path);
     if (!summary) throw new Error("创建工作区失败");
     return summary;
@@ -173,16 +174,14 @@ export class WorkspaceStore {
     const path = normalizeWorkspacePath(rawPath);
     const name = rawName.trim();
     if (!name) throw new Error("工作区名称不能为空");
-    const existing = this.db
-      .prepare(`select 1 as ok from "workspace" where "path" = ?`)
-      .get(path);
+    const existing = await this.db.workspace.findUnique({ where: { path }, select: { path: true } });
     if (existing) {
-      this.db.prepare(`update "workspace" set "name" = ? where "path" = ?`).run(name, path);
+      await this.db.workspace.update({ where: { path }, data: { name } });
     } else {
       requireDirectory(path);
-      this.db
-        .prepare(`insert into "workspace" ("path", "name", "created_at") values (?, ?, ?)`)
-        .run(path, name, new Date().toISOString());
+      await this.db.workspace.create({
+        data: { path, name, createdAt: new Date().toISOString() },
+      });
     }
     const summary = (await this.list()).find((item) => item.path === path);
     if (!summary) throw new Error("工作区不存在");
@@ -192,7 +191,7 @@ export class WorkspaceStore {
   async remove(rawPath: string): Promise<{ ok: boolean }> {
     await this.ready;
     const path = normalizeWorkspacePath(rawPath);
-    const result = this.db.prepare(`delete from "workspace" where "path" = ?`).run(path);
-    return { ok: result.changes > 0 };
+    const result = await this.db.workspace.deleteMany({ where: { path } });
+    return { ok: result.count > 0 };
   }
 }
