@@ -20,20 +20,21 @@
     "node": ">=22.20.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.build.json --noEmit",
-    "test": "vitest run"
+    "generate": "node scripts/generate-migrations.mjs && prisma generate 2>&1",
+    "build": "npm run generate && tsc -p tsconfig.build.json",
+    "typecheck": "npm run generate && tsc -p tsconfig.build.json --noEmit",
+    "test": "npm run generate && vitest run"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
     "@deepseek-ai/dsh-util-time": "0.3.0-rc.2",
-    "@mikro-orm/core": "7.2.16",
-    "@mikro-orm/migrations": "7.2.16",
-    "@mikro-orm/sqlite": "7.2.16",
+    "@prisma/adapter-better-sqlite3": "7.10.1",
+    "@prisma/client": "7.10.1",
     "better-sqlite3": "13.2.0"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
+    "prisma": "7.10.1",
     "typescript": "~7.0.2",
     "vitest": "^5.1.2"
   },

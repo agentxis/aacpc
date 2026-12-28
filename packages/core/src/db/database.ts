@@ -1,37 +1,17 @@
 import { chmodSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { Migrator } from "@mikro-orm/migrations";
-import { MikroORM } from "@mikro-orm/sqlite";
+import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 
-import { allSchemas } from "./entities.js";
-import {
-  Migration20261224000000InitialSchema,
-  Migration20261225000000ScheduleTasks,
-} from "./migrations.js";
+import { PrismaClient } from "../generated/prisma/client.js";
+import { runMigrations } from "./migrations.js";
 import { ensureCoreDirs } from "../paths.js";
 
 const NATIVE_ASSET = "better_sqlite3.node";
 const BETTER_SQLITE3_VERSION = "13.2.0";
 
-/** better-sqlite3 原生连接的最小同步接口。 */
-export interface SqliteStatement {
-  get(...params: unknown[]): Record<string, unknown> | undefined;
-  all(...params: unknown[]): Record<string, unknown>[];
-  run(...params: unknown[]): { changes: number; lastInsertRowid: number | bigint };
-}
-
-export interface SqliteDatabase {
-  prepare(sql: string): SqliteStatement;
-  exec(sql: string): void;
-  pragma(source: string): unknown;
-  transaction<T extends (...args: any[]) => any>(fn: T): T;
-  close(): void;
-}
-
 export interface DatabaseHandle {
-  db: SqliteDatabase;
-  orm: MikroORM;
+  prisma: PrismaClient;
   close(): Promise<void>;
 }
 
@@ -80,6 +60,13 @@ async function resolveNativeBinding(dataDir: string): Promise<NativeBinding | un
   }
 }
 
+async function applyPragmas(prisma: PrismaClient): Promise<void> {
+  await prisma.$queryRawUnsafe("pragma journal_mode = WAL");
+  await prisma.$queryRawUnsafe("pragma synchronous = NORMAL");
+  await prisma.$queryRawUnsafe("pragma busy_timeout = 5000");
+  await prisma.$queryRawUnsafe("pragma foreign_keys = ON");
+}
+
 export async function openDatabase(
   dataDir: string,
   log?: (level: "debug" | "info" | "warn" | "error", message: string) => void,
@@ -87,58 +74,55 @@ export async function openDatabase(
   ensureCoreDirs(dataDir);
   const dbPath = join(dataDir, "aacpc.db");
   const nativeBinding = await resolveNativeBinding(dataDir);
-  const orm = await MikroORM.init({
-    entities: allSchemas,
-    extensions: [Migrator],
-    dbName: dbPath,
-    driverOptions: nativeBinding ? ({ nativeBinding } as never) : undefined,
-    migrations: {
-      migrationsList: [Migration20261224000000InitialSchema, Migration20261225000000ScheduleTasks],
-      snapshot: false,
-      snapshotOnMigrate: false,
-    },
-    logger: () => undefined,
+  const adapter = new PrismaBetterSqlite3({
+    url: dbPath,
+    timeout: 5000,
+    ...(nativeBinding ? { nativeBinding } : {}),
   });
-  const connection = orm.em.getConnection();
-  const db = (await connection.getNativeClient()) as unknown as SqliteDatabase;
-  db.pragma("journal_mode = WAL");
-  db.pragma("synchronous = NORMAL");
-  db.pragma("busy_timeout = 5000");
-  db.pragma("foreign_keys = ON");
-  await orm.migrator.up();
+  const prisma = new PrismaClient({ adapter });
+  try {
+    await applyPragmas(prisma);
+    await runMigrations(prisma);
+  } catch (error) {
+    await prisma.$disconnect().catch(() => undefined);
+    throw error;
+  }
   try {
     chmodSync(dbPath, 0o600);
   } catch {
     log?.("warn", "无法设置数据库文件权限：" + dbPath);
   }
   return {
-    db,
-    orm,
+    prisma,
     close: async () => {
       try {
-        db.pragma("wal_checkpoint(TRUNCATE)");
+        await prisma.$queryRawUnsafe("pragma wal_checkpoint(TRUNCATE)");
       } catch {
         // WAL checkpoint 失败不阻塞关闭
       }
-      await orm.close(true);
+      await prisma.$disconnect();
     },
   };
 }
 
-export function readKv(db: SqliteDatabase, key: string): unknown {
-  const row = db.prepare("select value_json from kv where key = ?").get(key);
-  if (!row || typeof row.value_json !== "string") return undefined;
+export async function readKv(prisma: PrismaClient, key: string): Promise<unknown> {
+  const row = await prisma.kv.findUnique({ where: { key }, select: { valueJson: true } });
+  if (!row) return undefined;
   try {
-    return JSON.parse(row.value_json) as unknown;
+    return JSON.parse(row.valueJson) as unknown;
   } catch {
     return undefined;
   }
 }
 
-export function writeKv(db: SqliteDatabase, key: string, value: unknown): void {
-  db.prepare(
-    "insert into kv (key, value_json, updated_at) values (?, ?, ?) on conflict(key) do update set value_json = excluded.value_json, updated_at = excluded.updated_at",
-  ).run(key, JSON.stringify(value), new Date().toISOString());
+export async function writeKv(prisma: PrismaClient, key: string, value: unknown): Promise<void> {
+  const valueJson = JSON.stringify(value);
+  const updatedAt = new Date().toISOString();
+  await prisma.kv.upsert({
+    where: { key },
+    create: { key, valueJson, updatedAt },
+    update: { valueJson, updatedAt },
+  });
 }
 
 /** 备份旧 JSON 文件：改名为 <file>.bak-<timestamp>，保留回滚能力。 */

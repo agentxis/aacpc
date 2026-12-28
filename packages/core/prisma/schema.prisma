@@ -1,0 +1,83 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Session {
+  id                String         @id
+  name              String
+  agentName         String         @map("agent_name")
+  cwd               String
+  status            String
+  mode              String?
+  model             String?
+  modesJson         String?        @map("modes_json")
+  configOptionsJson String?        @map("config_options_json")
+  createdAt         String         @map("created_at")
+  updatedAt         String         @map("updated_at")
+  stopReason        String?        @map("stop_reason")
+  lastError         String?        @map("last_error")
+  archivedAt        String?        @map("archived_at")
+  pinned            Boolean        @default(false)
+  eventCount        Int            @default(0) @map("event_count")
+  lastSeq           Int            @default(0) @map("last_seq")
+  events            SessionEvent[]
+
+  @@index([updatedAt(sort: Desc)], map: "idx_session_updated_at")
+  @@index([cwd], map: "idx_session_cwd")
+  @@index([agentName, status], map: "idx_session_agent_status")
+  @@map("session")
+}
+
+model SessionEvent {
+  id        String  @id
+  sessionId String  @map("session_id")
+  seq       Int
+  at        String
+  kind      String
+  text      String?
+  dataJson  String? @map("data_json")
+  messageId String? @map("message_id")
+  session   Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq], map: "session_event_session_id_seq_unique")
+  @@map("session_event")
+}
+
+model Workspace {
+  path      String @id
+  name      String
+  createdAt String @map("created_at")
+
+  @@map("workspace")
+}
+
+model Kv {
+  key       String @id
+  valueJson String @map("value_json")
+  updatedAt String @map("updated_at")
+
+  @@map("kv")
+}
+
+model ScheduleTask {
+  id              String  @id
+  title           String
+  status          String
+  scheduledAt     String  @map("scheduled_at")
+  targetKind      String  @map("target_kind")
+  targetSessionId String? @map("target_session_id")
+  taskJson        String  @map("task_json")
+  createdAt       String  @map("created_at")
+  updatedAt       String  @map("updated_at")
+
+  @@index([status, scheduledAt], map: "idx_schedule_task_status_scheduled")
+  @@index([targetSessionId], map: "idx_schedule_task_target_session")
+  @@map("schedule_task")
+}

@@ -120,6 +120,11 @@ test-results/
 playwright-report/
 blob-report/
 
+# Prisma generated client and embedded migrations module
+packages/core/src/generated/
+packages/core/src/db/migrations.generated.ts
+packages/core/prisma/dev.db*
+
 # Heft temporary files
 .cache/
 .heft/

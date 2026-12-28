@@ -363,9 +363,19 @@ describe("ScheduleService", () => {
     openStores.push(reopenedStore);
     await reopenedStore.ready;
     const db = await reopenedStore.database();
-    db.prepare(
-      'insert into "schedule_task" ("id", "title", "status", "scheduled_at", "target_kind", "target_session_id", "task_json", "created_at", "updated_at") values (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run("broken", "broken", "active", task.scheduledAt, "session", "s1", "{bad", task.createdAt, task.updatedAt);
+    await db.scheduleTask.create({
+      data: {
+        id: "broken",
+        title: "broken",
+        status: "active",
+        scheduledAt: task.scheduledAt,
+        targetKind: "session",
+        targetSessionId: "s1",
+        taskJson: "{bad",
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+      },
+    });
     const store = new ScheduleStore(reopenedStore);
     const manager = new FakeManager();
     manager.addSession("s1");

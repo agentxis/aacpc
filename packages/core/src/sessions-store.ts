@@ -18,44 +18,18 @@ import {
   readKv,
   writeKv,
   type DatabaseHandle,
-  type SqliteDatabase,
 } from "./db/database.js";
+import type {
+  Prisma,
+  Session as SessionRow,
+  SessionEvent as SessionEventRow,
+} from "./generated/prisma/client.js";
 
 const DEFAULT_PAGE_LIMIT = 200;
 const MAX_PAGE_LIMIT = 1000;
 const DEFAULT_PAGE_BYTES = 1024 * 1024;
 const MIGRATION_KEY = "migrated_from_json";
-
-interface SessionRow {
-  id: string;
-  name: string;
-  agent_name: string;
-  cwd: string;
-  status: string;
-  mode: string | null;
-  model: string | null;
-  modes_json: string | null;
-  config_options_json: string | null;
-  created_at: string;
-  updated_at: string;
-  stop_reason: string | null;
-  last_error: string | null;
-  archived_at: string | null;
-  pinned: number;
-  event_count: number;
-  last_seq: number;
-}
-
-interface EventRow {
-  id: string;
-  session_id: string;
-  seq: number;
-  at: string;
-  kind: string;
-  text: string | null;
-  data_json: string | null;
-  message_id: string | null;
-}
+const EVENT_BATCH_SIZE = 200;
 
 export type SessionStoreLog = (level: "debug" | "info" | "warn" | "error", message: string) => void;
 
@@ -67,7 +41,7 @@ export interface SessionStoreOptions {
 export class SessionStore {
   readonly ready: Promise<void>;
   private handle!: DatabaseHandle;
-  private db!: SqliteDatabase;
+  private db!: DatabaseHandle["prisma"];
   private closed = false;
 
   constructor(
@@ -83,25 +57,25 @@ export class SessionStore {
 
   private async init(): Promise<void> {
     this.handle = await openDatabase(this.dataDir, this.options.log);
-    this.db = this.handle.db;
-    this.migrateFromJson();
+    this.db = this.handle.prisma;
+    await this.migrateFromJson();
   }
 
-  async database(): Promise<SqliteDatabase> {
+  async database(): Promise<DatabaseHandle["prisma"]> {
     await this.ready;
     return this.db;
   }
 
   /** 迁移旧版 sessions.json 与 legacy sessions/ 目录；幂等，失败整体回滚。 */
-  private migrateFromJson(): void {
-    if (readKv(this.db, MIGRATION_KEY) !== undefined) return;
+  private async migrateFromJson(): Promise<void> {
+    if ((await readKv(this.db, MIGRATION_KEY)) !== undefined) return;
     const sessionsFile = corePaths(this.dataDir).sessions;
     if (existsSync(sessionsFile)) {
       try {
         const parsed = JSON.parse(readFileSync(sessionsFile, "utf8")) as unknown;
         const rawList = Array.isArray(parsed) ? parsed : [];
-        const imported = this.importStates(rawList, "sessions.json");
-        writeKv(this.db, MIGRATION_KEY, {
+        const imported = await this.importStates(rawList, "sessions.json");
+        await writeKv(this.db, MIGRATION_KEY, {
           at: new Date().toISOString(),
           source: "sessions.json",
           sessions: imported.sessions,
@@ -117,7 +91,7 @@ export class SessionStore {
           "warn",
           "sessions.json 解析失败，跳过导入：" + (error instanceof Error ? error.message : String(error)),
         );
-        writeKv(this.db, MIGRATION_KEY, {
+        await writeKv(this.db, MIGRATION_KEY, {
           at: new Date().toISOString(),
           source: "sessions.json",
           error: "invalid_json",
@@ -127,8 +101,8 @@ export class SessionStore {
     }
     const legacy = this.migrateLegacy();
     if (legacy.length > 0) {
-      const imported = this.importStates(legacy, "sessions/");
-      writeKv(this.db, MIGRATION_KEY, {
+      const imported = await this.importStates(legacy, "sessions/");
+      await writeKv(this.db, MIGRATION_KEY, {
         at: new Date().toISOString(),
         source: "sessions/",
         sessions: imported.sessions,
@@ -137,7 +111,7 @@ export class SessionStore {
       this.log("info", `已迁移 legacy sessions/：${imported.sessions} 个会话，${imported.events} 条事件`);
       return;
     }
-    writeKv(this.db, MIGRATION_KEY, { at: new Date().toISOString(), source: "empty" });
+    await writeKv(this.db, MIGRATION_KEY, { at: new Date().toISOString(), source: "empty" });
   }
 
   private migrateLegacy(): SessionState[] {
@@ -191,59 +165,67 @@ export class SessionStore {
     return out;
   }
 
-  private importStates(
+  private async importStates(
     rawList: unknown[],
     source: string,
-  ): { sessions: number; events: number } {
+  ): Promise<{ sessions: number; events: number }> {
     const normalized = rawList
       .map((raw) => normalizeImportedSession(raw))
       .filter((item): item is { record: SessionUpsertInput; events: SessionEvent[] } => Boolean(item));
     let eventTotal = 0;
-    this.tx(() => {
-      const insertSession = this.db.prepare(
-        `insert into "session" ("id", "name", "agent_name", "cwd", "status", "mode", "model", "modes_json", "config_options_json", "created_at", "updated_at", "stop_reason", "last_error", "archived_at", "pinned", "event_count", "last_seq")
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         on conflict("id") do update set "name" = excluded."name", "agent_name" = excluded."agent_name", "cwd" = excluded."cwd", "status" = excluded."status", "mode" = excluded."mode", "model" = excluded."model", "modes_json" = excluded."modes_json", "config_options_json" = excluded."config_options_json", "created_at" = excluded."created_at", "updated_at" = excluded."updated_at", "stop_reason" = excluded."stop_reason", "last_error" = excluded."last_error", "archived_at" = excluded."archived_at", "pinned" = excluded."pinned", "event_count" = excluded."event_count", "last_seq" = excluded."last_seq"`,
-      );
-      const insertEvent = this.db.prepare(
-        `insert or ignore into "session_event" ("id", "session_id", "seq", "at", "kind", "text", "data_json", "message_id") values (?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      for (const { record, events } of normalized) {
-        const lastSeq = events.length > 0 ? events[events.length - 1]!.seq : 0;
-        insertSession.run(
-          record.id,
-          record.name,
-          record.agentName,
-          record.cwd,
-          record.status,
-          record.mode ?? null,
-          record.model ?? null,
-          record.modes ? JSON.stringify(record.modes) : null,
-          record.configOptions ? JSON.stringify(record.configOptions) : null,
-          record.createdAt,
-          record.updatedAt,
-          record.stopReason ?? null,
-          record.lastError ?? null,
-          record.archivedAt ?? null,
-          record.pinned ? 1 : 0,
-          events.length,
-          lastSeq,
-        );
-        for (const event of events) {
-          insertEvent.run(
-            event.id,
-            record.id,
-            event.seq,
-            event.at,
-            event.kind,
-            event.text ?? null,
-            event.data === undefined ? null : JSON.stringify(event.data),
-            event.messageId ?? null,
-          );
-          eventTotal += 1;
+    await this.db.$transaction(
+      async (tx) => {
+        for (const { record, events } of normalized) {
+          const lastSeq = events.length > 0 ? events[events.length - 1]!.seq : 0;
+          const data = {
+            name: record.name,
+            agentName: record.agentName,
+            cwd: record.cwd,
+            status: record.status,
+            mode: record.mode ?? null,
+            model: record.model ?? null,
+            modesJson: record.modes ? JSON.stringify(record.modes) : null,
+            configOptionsJson: record.configOptions ? JSON.stringify(record.configOptions) : null,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+            stopReason: record.stopReason ?? null,
+            lastError: record.lastError ?? null,
+            archivedAt: record.archivedAt ?? null,
+            pinned: Boolean(record.pinned),
+            eventCount: events.length,
+            lastSeq,
+          };
+          await tx.session.upsert({
+            where: { id: record.id },
+            create: { id: record.id, ...data },
+            update: data,
+          });
+          for (let index = 0; index < events.length; index += EVENT_BATCH_SIZE) {
+            const batch = events.slice(index, index + EVENT_BATCH_SIZE);
+            const placeholders = batch.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ");
+            const params: unknown[] = [];
+            for (const event of batch) {
+              params.push(
+                event.id,
+                record.id,
+                event.seq,
+                event.at,
+                event.kind,
+                event.text ?? null,
+                event.data === undefined ? null : JSON.stringify(event.data),
+                event.messageId ?? null,
+              );
+            }
+            await tx.$executeRawUnsafe(
+              `insert or ignore into "session_event" ("id", "session_id", "seq", "at", "kind", "text", "data_json", "message_id") values ${placeholders}`,
+              ...params,
+            );
+            eventTotal += batch.length;
+          }
         }
-      }
-    });
+      },
+      { timeout: 120_000, maxWait: 30_000 },
+    );
     this.log("debug", `从 ${source} 导入 ${normalized.length} 个会话 / ${eventTotal} 条事件`);
     return { sessions: normalized.length, events: eventTotal };
   }
@@ -252,58 +234,49 @@ export class SessionStore {
     await this.ready;
   }
 
-  private tx<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
-  }
-
   async list(): Promise<SessionRecord[]> {
     await this.ensureReady();
-    const rows = this.db
-      .prepare(`select * from "session" order by "updated_at" desc`)
-      .all() as unknown as SessionRow[];
+    const rows = await this.db.session.findMany({ orderBy: { updatedAt: "desc" } });
     return rows.map(rowToRecord);
   }
 
   async get(id: string): Promise<SessionRecord | undefined> {
     await this.ensureReady();
-    const row = this.db.prepare(`select * from "session" where "id" = ?`).get(id) as
-      | SessionRow
-      | undefined;
+    const row = await this.db.session.findUnique({ where: { id } });
     return row ? rowToRecord(row) : undefined;
   }
 
   async upsert(session: SessionUpsertInput): Promise<SessionRecord> {
     await this.ensureReady();
-    const existing = this.db
-      .prepare(`select "event_count", "last_seq" from "session" where "id" = ?`)
-      .get(session.id) as { event_count?: number; last_seq?: number } | undefined;
-    const eventCount = session.eventCount ?? existing?.event_count ?? 0;
-    const lastSeq = session.lastSeq ?? existing?.last_seq ?? 0;
-    this.db
-      .prepare(
-        `insert into "session" ("id", "name", "agent_name", "cwd", "status", "mode", "model", "modes_json", "config_options_json", "created_at", "updated_at", "stop_reason", "last_error", "archived_at", "pinned", "event_count", "last_seq")
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         on conflict("id") do update set "name" = excluded."name", "agent_name" = excluded."agent_name", "cwd" = excluded."cwd", "status" = excluded."status", "mode" = excluded."mode", "model" = excluded."model", "modes_json" = excluded."modes_json", "config_options_json" = excluded."config_options_json", "created_at" = excluded."created_at", "updated_at" = excluded."updated_at", "stop_reason" = excluded."stop_reason", "last_error" = excluded."last_error", "archived_at" = excluded."archived_at", "pinned" = excluded."pinned", "event_count" = excluded."event_count", "last_seq" = excluded."last_seq"`,
-      )
-      .run(
-        session.id,
-        session.name,
-        session.agentName,
-        session.cwd,
-        session.status,
-        session.mode ?? null,
-        session.model ?? null,
-        session.modes ? JSON.stringify(session.modes) : null,
-        session.configOptions ? JSON.stringify(session.configOptions) : null,
-        session.createdAt,
-        session.updatedAt,
-        session.stopReason ?? null,
-        session.lastError ?? null,
-        session.archivedAt ?? null,
-        session.pinned ? 1 : 0,
-        eventCount,
-        lastSeq,
-      );
+    const existing = await this.db.session.findUnique({
+      where: { id: session.id },
+      select: { eventCount: true, lastSeq: true },
+    });
+    const eventCount = session.eventCount ?? existing?.eventCount ?? 0;
+    const lastSeq = session.lastSeq ?? existing?.lastSeq ?? 0;
+    const data = {
+      name: session.name,
+      agentName: session.agentName,
+      cwd: session.cwd,
+      status: session.status,
+      mode: session.mode ?? null,
+      model: session.model ?? null,
+      modesJson: session.modes ? JSON.stringify(session.modes) : null,
+      configOptionsJson: session.configOptions ? JSON.stringify(session.configOptions) : null,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      stopReason: session.stopReason ?? null,
+      lastError: session.lastError ?? null,
+      archivedAt: session.archivedAt ?? null,
+      pinned: Boolean(session.pinned),
+      eventCount,
+      lastSeq,
+    };
+    await this.db.session.upsert({
+      where: { id: session.id },
+      create: { id: session.id, ...data },
+      update: data,
+    });
     return (await this.get(session.id))!;
   }
 
@@ -314,64 +287,63 @@ export class SessionStore {
     await this.ensureReady();
     const existing = await this.get(id);
     if (!existing) return undefined;
-    const assignments: string[] = [];
-    const params: unknown[] = [];
-    const set = (column: string, value: unknown) => {
-      assignments.push(`"${column}" = ?`);
-      params.push(value);
-    };
-    if ("name" in patch) set("name", patch.name);
-    if ("agentName" in patch) set("agent_name", patch.agentName);
-    if ("cwd" in patch) set("cwd", patch.cwd);
-    if ("status" in patch) set("status", patch.status);
-    if ("mode" in patch) set("mode", patch.mode ?? null);
-    if ("model" in patch) set("model", patch.model ?? null);
-    if ("modes" in patch) set("modes_json", patch.modes ? JSON.stringify(patch.modes) : null);
+    const data: Prisma.SessionUpdateInput = {};
+    if ("name" in patch && patch.name !== undefined) data.name = patch.name;
+    if ("agentName" in patch && patch.agentName !== undefined) data.agentName = patch.agentName;
+    if ("cwd" in patch && patch.cwd !== undefined) data.cwd = patch.cwd;
+    if ("status" in patch && patch.status !== undefined) data.status = patch.status;
+    if ("mode" in patch) data.mode = patch.mode ?? null;
+    if ("model" in patch) data.model = patch.model ?? null;
+    if ("modes" in patch) data.modesJson = patch.modes ? JSON.stringify(patch.modes) : null;
     if ("configOptions" in patch) {
-      set("config_options_json", patch.configOptions ? JSON.stringify(patch.configOptions) : null);
+      data.configOptionsJson = patch.configOptions
+        ? JSON.stringify(patch.configOptions)
+        : null;
     }
-    if ("stopReason" in patch) set("stop_reason", patch.stopReason ?? null);
-    if ("lastError" in patch) set("last_error", patch.lastError ?? null);
-    if ("archivedAt" in patch) set("archived_at", patch.archivedAt ?? null);
-    if ("pinned" in patch) set("pinned", patch.pinned ? 1 : 0);
-    if ("eventCount" in patch) set("event_count", patch.eventCount ?? existing.eventCount);
-    if ("lastSeq" in patch) set("last_seq", patch.lastSeq ?? existing.lastSeq);
-    set("updated_at", new Date().toISOString());
-    params.push(id);
-    this.db.prepare(`update "session" set ${assignments.join(", ")} where "id" = ?`).run(...params);
+    if ("stopReason" in patch) data.stopReason = patch.stopReason ?? null;
+    if ("lastError" in patch) data.lastError = patch.lastError ?? null;
+    if ("archivedAt" in patch) data.archivedAt = patch.archivedAt ?? null;
+    if ("pinned" in patch) data.pinned = Boolean(patch.pinned);
+    if ("eventCount" in patch) data.eventCount = patch.eventCount ?? existing.eventCount;
+    if ("lastSeq" in patch) data.lastSeq = patch.lastSeq ?? existing.lastSeq;
+    data.updatedAt = new Date().toISOString();
+    await this.db.session.update({ where: { id }, data });
     return this.get(id);
   }
 
   async appendEvent(id: string, input: SessionEventInput): Promise<SessionEvent | undefined> {
     await this.ensureReady();
-    return this.tx(() => {
+    return this.db.$transaction(async (tx) => {
       const at = new Date().toISOString();
-      const row = this.db
-        .prepare(
-          `update "session" set "last_seq" = "last_seq" + 1, "event_count" = "event_count" + 1, "updated_at" = ? where "id" = ? returning "last_seq"`,
-        )
-        .get(at, id) as { last_seq: number } | undefined;
+      const updated = await tx.session.updateMany({
+        where: { id },
+        data: {
+          lastSeq: { increment: 1 },
+          eventCount: { increment: 1 },
+          updatedAt: at,
+        },
+      });
+      if (updated.count === 0) return undefined;
+      const row = await tx.session.findUnique({ where: { id }, select: { lastSeq: true } });
       if (!row) return undefined;
       const event: SessionEvent = {
         ...input,
         id: randomUUID(),
         at,
-        seq: Number(row.last_seq),
+        seq: row.lastSeq,
       };
-      this.db
-        .prepare(
-          `insert into "session_event" ("id", "session_id", "seq", "at", "kind", "text", "data_json", "message_id") values (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          event.id,
-          id,
-          event.seq,
-          event.at,
-          event.kind,
-          event.text ?? null,
-          event.data === undefined ? null : JSON.stringify(event.data),
-          event.messageId ?? null,
-        );
+      await tx.sessionEvent.create({
+        data: {
+          id: event.id,
+          sessionId: id,
+          seq: event.seq,
+          at: event.at,
+          kind: event.kind,
+          text: event.text ?? null,
+          dataJson: event.data === undefined ? null : JSON.stringify(event.data),
+          messageId: event.messageId ?? null,
+        },
+      });
       return event;
     });
   }
@@ -383,38 +355,34 @@ export class SessionStore {
       Math.max(1, Math.trunc(query.limit ?? DEFAULT_PAGE_LIMIT)),
     );
     const maxBytes = Math.max(1, Math.trunc(query.maxBytes ?? DEFAULT_PAGE_BYTES));
-    const session = this.db.prepare(`select 1 as ok from "session" where "id" = ?`).get(id);
+    const session = await this.db.session.findUnique({ where: { id }, select: { id: true } });
     if (!session) return { events: [], hasMore: false, oldestSeq: null, newestSeq: null };
 
-    let rows: EventRow[];
+    let rows: SessionEventRow[];
     let direction: "asc" | "desc";
+    let where: Prisma.SessionEventWhereInput;
     if (query.since !== undefined) {
       direction = "asc";
-      rows = this.db
-        .prepare(
-          `select * from "session_event" where "session_id" = ? and "seq" > ? order by "seq" asc limit ?`,
-        )
-        .all(id, query.since, limit + 1) as unknown as EventRow[];
+      where = { sessionId: id, seq: { gt: query.since } };
     } else if (query.before !== undefined) {
       direction = "desc";
-      rows = this.db
-        .prepare(
-          `select * from "session_event" where "session_id" = ? and "seq" < ? order by "seq" desc limit ?`,
-        )
-        .all(id, query.before, limit + 1) as unknown as EventRow[];
+      where = { sessionId: id, seq: { lt: query.before } };
     } else {
       direction = "desc";
-      rows = this.db
-        .prepare(`select * from "session_event" where "session_id" = ? order by "seq" desc limit ?`)
-        .all(id, limit + 1) as unknown as EventRow[];
+      where = { sessionId: id };
     }
+    rows = await this.db.sessionEvent.findMany({
+      where,
+      orderBy: { seq: direction },
+      take: limit + 1,
+    });
     let hasMore = rows.length > limit;
     if (hasMore) rows = rows.slice(0, limit);
     // desc 查询拿的是最新 N 条，先反转成升序。
     if (direction === "desc") rows.reverse();
 
     let bytes = 0;
-    const kept: EventRow[] = [];
+    const kept: SessionEventRow[] = [];
     if (direction === "asc") {
       for (const row of rows) {
         const size = rowBytes(row);
@@ -448,8 +416,8 @@ export class SessionStore {
 
   async delete(id: string): Promise<boolean> {
     await this.ensureReady();
-    const result = this.db.prepare(`delete from "session" where "id" = ?`).run(id);
-    return result.changes > 0;
+    const result = await this.db.session.deleteMany({ where: { id } });
+    return result.count > 0;
   }
 
   async flush(): Promise<void> {
@@ -468,39 +436,39 @@ function rowToRecord(row: SessionRow): SessionRecord {
   return {
     id: row.id,
     name: row.name,
-    agentName: row.agent_name,
+    agentName: row.agentName,
     cwd: row.cwd,
     status: row.status as SessionRecord["status"],
     mode: row.mode ?? undefined,
     model: row.model ?? undefined,
-    modes: parseJson<SessionRecord["modes"]>(row.modes_json),
-    configOptions: parseJson<SessionRecord["configOptions"]>(row.config_options_json),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    stopReason: row.stop_reason ?? undefined,
-    lastError: row.last_error ?? undefined,
-    archivedAt: row.archived_at ?? undefined,
+    modes: parseJson<SessionRecord["modes"]>(row.modesJson),
+    configOptions: parseJson<SessionRecord["configOptions"]>(row.configOptionsJson),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    stopReason: row.stopReason ?? undefined,
+    lastError: row.lastError ?? undefined,
+    archivedAt: row.archivedAt ?? undefined,
     pinned: Boolean(row.pinned),
-    eventCount: Number(row.event_count ?? 0),
-    lastSeq: Number(row.last_seq ?? 0),
+    eventCount: Number(row.eventCount ?? 0),
+    lastSeq: Number(row.lastSeq ?? 0),
   };
 }
 
-function rowToEvent(row: EventRow): SessionEvent {
+function rowToEvent(row: SessionEventRow): SessionEvent {
   return {
     id: row.id,
     at: row.at,
     seq: Number(row.seq),
     kind: row.kind as SessionEvent["kind"],
     text: row.text ?? undefined,
-    data: row.data_json === null ? undefined : parseJson<unknown>(row.data_json),
-    messageId: row.message_id ?? undefined,
+    data: row.dataJson === null ? undefined : parseJson<unknown>(row.dataJson),
+    messageId: row.messageId ?? undefined,
   };
 }
 
-function rowBytes(row: EventRow): number {
+function rowBytes(row: SessionEventRow): number {
   return (
-    (row.data_json ? Buffer.byteLength(row.data_json) : 0) +
+    (row.dataJson ? Buffer.byteLength(row.dataJson) : 0) +
     (row.text ? Buffer.byteLength(row.text) : 0) +
     120
   );
@@ -680,4 +648,3 @@ function contentText(content: unknown): string {
   }
   return "";
 }
-

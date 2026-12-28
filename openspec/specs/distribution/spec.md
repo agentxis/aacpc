@@ -52,13 +52,13 @@ AACPC 的分发与官网能力：通过 npm、独立二进制与官网提供一�
 
 ### Requirement: SEA 二进制中的 SQLite 原生模块
 
-AACPC SHALL 在 npm 构建中把 @mikro-orm/core、@mikro-orm/migrations、@mikro-orm/sqlite 与 better-sqlite3 外置为运行时依赖，并在 aacpc 包中声明这些依赖。Node SEA 单文件二进制 SHALL 把当前目标平台的 better-sqlite3 预编译 .node 作为 SEA asset（键 better_sqlite3.node）内嵌；运行时 SHALL 将 asset 原子解压到 <dataDir>/native/better_sqlite3-13.2.0-<platform>-<arch>.node（目录 0700、文件 0600），通过 process.dlopen 加载 addon 对象并作为 better-sqlite3 的 nativeBinding 使用，不得依赖运行目录外的 node_modules。
+AACPC SHALL 在 npm 构建中把 @prisma/client、@prisma/adapter-better-sqlite3 与 better-sqlite3 外置为运行时依赖，并在 aacpc 包中声明这些依赖。Node SEA 单文件二进制 SHALL 把当前目标平台的 better-sqlite3 预编译 .node 作为 SEA asset（键 better_sqlite3.node）内嵌；运行时 SHALL 将 asset 原子解压到 <dataDir>/native/better_sqlite3-13.2.0-<platform>-<arch>.node（目录 0700、文件 0600），通过 process.dlopen 加载 addon 对象并作为 better-sqlite3 的 nativeBinding 传给 Prisma SQLite 适配器，不得依赖运行目录外的 node_modules。
 
 #### Scenario: npm 构建外置原生依赖
 
 - **WHEN** 构建 aacpc 的 npm 产物
-- **THEN** @mikro-orm/* 与 better-sqlite3 保持 external 并由 aacpc 依赖声明提供
-- **AND** 常规运行时直接使用 better-sqlite3 自带 prebuild
+- **THEN** @prisma/client、@prisma/adapter-better-sqlite3 与 better-sqlite3 保持 external 并由 aacpc 依赖声明提供
+- **AND** 常规运行时通过 PrismaBetterSqlite3 适配器使用 better-sqlite3 自带 prebuild
 
 #### Scenario: SEA 二进制启动
 

@@ -14,7 +14,7 @@ import { AcpConnection } from "./acp-connection.js";
 import { AgentConfigStore } from "./agents-store.js";
 import { SessionStore } from "./sessions-store.js";
 import { WorkspaceStore } from "./workspace-store.js";
-import type { SqliteDatabase } from "./db/database.js";
+import type { PrismaClient } from "./generated/prisma/client.js";
 import {
   checkAgentAvailable,
   getAllRegistryAgents,
@@ -100,8 +100,8 @@ export class AgentManager {
     }
   }
 
-  /** 共享的 SQLite 连接，供 ScheduleStore 复用。 */
-  async database(): Promise<SqliteDatabase> {
+  /** 共享的 Prisma 客户端，供 ScheduleStore 复用。 */
+  async database(): Promise<PrismaClient> {
     return this.sessions.database();
   }
 

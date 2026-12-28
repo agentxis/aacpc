@@ -4,8 +4,12 @@
   "pnpmStore": "global",
   "strictPeerDependencies": false,
   "minimumReleaseAge": 0,
+  "globalOverrides": {
+    "@prisma/adapter-better-sqlite3>better-sqlite3": "13.2.0"
+  },
   "globalAllowBuilds": {
     "@parcel/watcher": false,
+    "@prisma/engines": true,
     "@swc/core": false,
     "core-js": false,
     "core-js-pure": false,
@@ -13,6 +17,7 @@
     "lmdb": false,
     "msgpackr-extract": false,
     "msw": false,
+    "prisma": true,
     "protobufjs": false,
     "sharp": false
   }

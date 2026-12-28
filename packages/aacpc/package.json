@@ -31,9 +31,8 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
-    "@mikro-orm/core": "7.2.16",
-    "@mikro-orm/migrations": "7.2.16",
-    "@mikro-orm/sqlite": "7.2.16",
+    "@prisma/adapter-better-sqlite3": "7.10.1",
+    "@prisma/client": "7.10.1",
     "@fastify/static": "^10.1.12",
     "@fastify/compress": "^8.3.0",
     "@fastify/websocket": "^11.3.8",
