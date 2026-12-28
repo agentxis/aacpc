@@ -21,9 +21,9 @@
   },
   "scripts": {
     "generate": "node scripts/generate-migrations.mjs && prisma generate 2>&1",
-    "build": "npm run generate && tsc -p tsconfig.build.json",
-    "typecheck": "npm run generate && tsc -p tsconfig.build.json --noEmit",
-    "test": "npm run generate && vitest run"
+    "build": "node scripts/generate-migrations.mjs && prisma generate 2>&1 && tsc -p tsconfig.build.json",
+    "typecheck": "node scripts/generate-migrations.mjs && prisma generate 2>&1 && tsc -p tsconfig.build.json --noEmit",
+    "test": "node scripts/generate-migrations.mjs && prisma generate 2>&1 && vitest run"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
