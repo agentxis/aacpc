@@ -6,6 +6,19 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-29
+
+### Fixed
+
+- Keep the session header readable when the ACP agent returns many config options: the title area
+  keeps a minimum width, config selects are narrower, and the session actions button stays on the
+  config row instead of squeezing or overlapping the title.
+
+### Changed
+
+- Updated the GitHub Actions artifact actions in the standalone binary workflow:
+  `actions/upload-artifact` v7 and `actions/download-artifact` v8.
+
 ## [0.2.1] - 2026-12-28
 
 ### Added
