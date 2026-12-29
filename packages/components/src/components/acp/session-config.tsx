@@ -63,7 +63,10 @@ export function AcpSessionConfig({
   if (selects.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5" data-slot="acp-session-config">
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-1.5"
+      data-slot="acp-session-config"
+    >
       {selects.map((option) => (
         <Select
           key={option.id}
@@ -74,7 +77,7 @@ export function AcpSessionConfig({
         >
           <SelectTrigger
             size="sm"
-            className="w-auto min-w-36 max-w-56"
+            className="w-auto min-w-28 max-w-44"
             aria-label={option.name}
           >
             <SelectValue />
