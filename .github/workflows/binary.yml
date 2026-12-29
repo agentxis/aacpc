@@ -74,7 +74,7 @@ jobs:
           codesign -dv --verbose=4 "${{ matrix.asset }}" 2>&1 | grep -q "Signature=adhoc"
 
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: packages/aacpc/${{ matrix.asset }}
