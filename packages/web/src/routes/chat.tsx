@@ -366,10 +366,13 @@ function SessionView({ sessionId }: { sessionId: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b px-4 py-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate font-heading text-sm font-semibold">{meta.title}</h1>
-            <Badge variant={meta.status === "error" ? "destructive" : "secondary"}>
+        <div className="min-w-0 flex-[1_1_12rem]">
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="min-w-0 truncate font-heading text-sm font-semibold">{meta.title}</h1>
+            <Badge
+              className="shrink-0"
+              variant={meta.status === "error" ? "destructive" : "secondary"}
+            >
               {t(statusKey(meta.status))}
             </Badge>
           </div>
@@ -385,78 +388,89 @@ function SessionView({ sessionId }: { sessionId: string }) {
           </div>
         </div>
 
-        <AcpSessionConfigHeader
-          configOptions={meta.configOptions}
-          modes={meta.modes}
-          disabled={Boolean(meta.archivedAt) || meta.status === "closed"}
-          modeDisabled={Boolean(meta.archivedAt)}
-          onConfigChange={(configId, value) => setConfig.mutate({ configId, value })}
-          onModeChange={(modeId) => {
-            void api.setMode(sessionId, modeId).catch((error: unknown) =>
-              toast.error(error instanceof Error ? error.message : String(error)),
-            );
-          }}
-        />
+        <div className="flex min-w-0 items-center gap-3">
+          <AcpSessionConfigHeader
+            configOptions={meta.configOptions}
+            modes={meta.modes}
+            disabled={Boolean(meta.archivedAt) || meta.status === "closed"}
+            modeDisabled={Boolean(meta.archivedAt)}
+            onConfigChange={(configId, value) => setConfig.mutate({ configId, value })}
+            onModeChange={(modeId) => {
+              void api.setMode(sessionId, modeId).catch((error: unknown) =>
+                toast.error(error instanceof Error ? error.message : String(error)),
+              );
+            }}
+          />
 
-        {meta.pinned ? <Pin className="size-3.5 text-primary" /> : null}
-        {meta.archivedAt ? <Badge variant="outline">{t("shell.archived")}</Badge> : null}
+          {meta.pinned ? <Pin className="size-3.5 shrink-0 text-primary" /> : null}
+          {meta.archivedAt ? (
+            <Badge className="shrink-0" variant="outline">
+              {t("shell.archived")}
+            </Badge>
+          ) : null}
 
-        <DropdownMenuTrigger>
-          <Button size="icon-sm" variant="ghost" aria-label={t("chat.sessionActions")}>
-            <MoreHorizontal />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuItem
-              onAction={() => {
-                setRenameValue(meta.title);
-                setRenameOpen(true);
-              }}
+          <DropdownMenuTrigger>
+            <Button
+              className="shrink-0"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t("chat.sessionActions")}
             >
-              <Pencil />
-              {t("shell.rename")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onAction={() =>
-                action.mutate({ kind: "pin", pinned: !meta.pinned })
-              }
-            >
-              {meta.pinned ? <PinOff /> : <Pin />}
-              {meta.pinned ? t("chat.unpin") : t("chat.pin")}
-            </DropdownMenuItem>
-            {meta.status === "closed" ? (
-              <DropdownMenuItem onAction={() => action.mutate({ kind: "reopen" })}>
-                <RotateCcw />
-                {t("chat.reopen")}
+              <MoreHorizontal />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuItem
+                onAction={() => {
+                  setRenameValue(meta.title);
+                  setRenameOpen(true);
+                }}
+              >
+                <Pencil />
+                {t("shell.rename")}
               </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onAction={() => action.mutate({ kind: "close" })}>
-                <XCircle />
-                {t("chat.closeSession")}
+              <DropdownMenuItem
+                onAction={() =>
+                  action.mutate({ kind: "pin", pinned: !meta.pinned })
+                }
+              >
+                {meta.pinned ? <PinOff /> : <Pin />}
+                {meta.pinned ? t("chat.unpin") : t("chat.pin")}
               </DropdownMenuItem>
-            )}
-            {meta.archivedAt ? (
-              <DropdownMenuItem onAction={() => action.mutate({ kind: "unarchive" })}>
-                <ArchiveRestore />
-                {t("chat.unarchive")}
+              {meta.status === "closed" ? (
+                <DropdownMenuItem onAction={() => action.mutate({ kind: "reopen" })}>
+                  <RotateCcw />
+                  {t("chat.reopen")}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onAction={() => action.mutate({ kind: "close" })}>
+                  <XCircle />
+                  {t("chat.closeSession")}
+                </DropdownMenuItem>
+              )}
+              {meta.archivedAt ? (
+                <DropdownMenuItem onAction={() => action.mutate({ kind: "unarchive" })}>
+                  <ArchiveRestore />
+                  {t("chat.unarchive")}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onAction={() => setArchiveOpen(true)}>
+                  <Archive />
+                  {t("chat.archiveHide")}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onAction={() => setHelpOpen(true)}>
+                <Info />
+                {t("chat.sessionHelp")}
               </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onAction={() => setArchiveOpen(true)}>
-                <Archive />
-                {t("chat.archiveHide")}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onAction={() => setDeleteOpen(true)}>
+                <Trash2 />
+                {t("chat.deletePermanent")}
               </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onAction={() => setHelpOpen(true)}>
-              <Info />
-              {t("chat.sessionHelp")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onAction={() => setDeleteOpen(true)}>
-              <Trash2 />
-              {t("chat.deletePermanent")}
-            </DropdownMenuItem>
-          </DropdownMenu>
-        </DropdownMenuTrigger>
+            </DropdownMenu>
+          </DropdownMenuTrigger>
+        </div>
       </header>
 
       {stream.error ? (

@@ -11,6 +11,7 @@ sessions.set("existing-session", {
   cancelled: false,
 });
 let counter = 0;
+const wideConfig = process.argv.includes("--wide-config");
 
 const DEFAULT_MODES = {
   currentModeId: "default",
@@ -21,6 +22,61 @@ const DEFAULT_MODES = {
 };
 
 function configOptions(currentValue = "mock-model") {
+  if (wideConfig) {
+    return [
+      {
+        id: "mode",
+        name: "Mode",
+        type: "select",
+        currentValue: "auto",
+        options: [
+          { value: "default", name: "Default" },
+          { value: "auto", name: "Auto" },
+        ],
+      },
+      {
+        id: "collaboration_mode",
+        name: "Collaboration mode",
+        type: "select",
+        currentValue: "default",
+        options: [
+          { value: "default", name: "Default" },
+          { value: "pair", name: "Pair" },
+        ],
+      },
+      {
+        id: "model",
+        name: "Model",
+        type: "select",
+        currentValue,
+        options: [
+          { value: "mock-model", name: "DeepSeek-V4.1-Flash-1214" },
+          { value: "other-model", name: "Other Model" },
+        ],
+      },
+      {
+        id: "reasoning_effort",
+        name: "Reasoning effort",
+        type: "select",
+        currentValue: "medium",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+      {
+        id: "context_window",
+        name: "Context Window",
+        type: "select",
+        currentValue: "200k",
+        options: [
+          { value: "200k", name: "200K" },
+          { value: "1m", name: "1M" },
+        ],
+      },
+    ];
+  }
   const options = [
     {
       id: "model",
@@ -95,7 +151,10 @@ const app = agent({ name: "mock-agent" })
     counter += 1;
     const sessionId = "mock-session-" + counter;
     const cwd = params.cwd || process.cwd();
-    sessions.set(sessionId, { sessionId, cwd, title: "Mock 会话 " + counter, cancelled: false });
+    const title = wideConfig
+      ? "TRAE · 2026/12/29 14:08:52"
+      : "Mock 会话 " + counter;
+    sessions.set(sessionId, { sessionId, cwd, title, cancelled: false });
     return { sessionId, modes: DEFAULT_MODES, configOptions: configOptions() };
   })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {

@@ -132,6 +132,137 @@ test("小屏导航只打开一个非空的抽屉", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("会话头部在桌面中等宽度下不被配置下拉挤压", async ({ page }) => {
+  await api("/api/agents", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "wide",
+      command: process.execPath,
+      args: [mockAgent, "--wide-config"],
+    }),
+  });
+  await api("/api/config", {
+    method: "PATCH",
+    body: JSON.stringify({ defaultAgentId: "wide" }),
+  });
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(url);
+    await page.getByRole("button", { name: /创建会话/ }).click();
+    await expect(page).toHaveURL(/\/sessions\//);
+    await expect(page.locator("header h1")).toHaveText(
+      /^wide · \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/,
+    );
+    await expect(
+      page.locator('header [data-slot="acp-session-config"] [data-slot="select-trigger"]'),
+    ).toHaveCount(5);
+
+    async function headerMetrics() {
+      return page.evaluate(() => {
+        const rect = (element: Element | null, name = "unknown") => {
+          if (!element) throw new Error("header 子元素缺失：" + name);
+          const box = element.getBoundingClientRect();
+          return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+        };
+        const header =
+          [...document.querySelectorAll("header")].find((candidate) => candidate.querySelector("h1")) ??
+          null;
+        const title = header?.querySelector("h1") ?? null;
+        const titleArea = title?.parentElement?.parentElement ?? null;
+        const badge = title?.nextElementSibling ?? null;
+        const config = header?.querySelector('[data-slot="acp-session-config"]') ?? null;
+        const action = header?.querySelector('button[aria-label="会话操作"]') ?? null;
+        return {
+          header: rect(header, "header"),
+          title: rect(title, "title"),
+          titleArea: rect(titleArea, "titleArea"),
+          badge: rect(badge, "badge"),
+          config: rect(config, "config"),
+          action: rect(action, "action"),
+          titleTruncated: title ? title.scrollWidth > title.clientWidth + 1 : true,
+          triggers: [...(config?.querySelectorAll('[data-slot="select-trigger"]') ?? [])].map(
+            (element) => rect(element, "trigger"),
+          ),
+          documentScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+        };
+      });
+    }
+
+    function overlaps(
+      a: { left: number; right: number; top: number; bottom: number },
+      b: typeof a,
+    ) {
+      return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    }
+
+    // 1156–1200 为配置组整组换行的临界区；1280–1440 为桌面常见宽度。
+    for (const width of [1156, 1200, 1280, 1366, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const metrics = await headerMetrics();
+      expect(metrics.titleTruncated, `标题在 ${width}px 被截断`).toBe(false);
+      expect(
+        metrics.titleArea.right - metrics.titleArea.left,
+        `标题区在 ${width}px 被压扁`,
+      ).toBeGreaterThanOrEqual(192);
+      expect(
+        overlaps(metrics.titleArea, metrics.config),
+        `标题区与配置组在 ${width}px 重叠`,
+      ).toBe(false);
+      expect(
+        overlaps(metrics.badge, metrics.config),
+        `状态 badge 与配置组在 ${width}px 重叠`,
+      ).toBe(false);
+      expect(metrics.badge.right, `状态 badge 在 ${width}px 溢出`).toBeLessThanOrEqual(
+        metrics.header.right,
+      );
+      expect(metrics.action.right, `操作按钮在 ${width}px 溢出`).toBeLessThanOrEqual(
+        metrics.header.right,
+      );
+      expect(metrics.action.top, `操作按钮在 ${width}px 单独换行`).toBeLessThan(
+        metrics.config.bottom,
+      );
+      expect(metrics.action.bottom, `操作按钮在 ${width}px 单独换行`).toBeGreaterThan(
+        metrics.config.top,
+      );
+      for (const trigger of metrics.triggers) {
+        expect(trigger.left, `下拉在 ${width}px 溢出左侧`).toBeGreaterThanOrEqual(
+          metrics.header.left,
+        );
+        expect(trigger.right, `下拉在 ${width}px 溢出右侧`).toBeLessThanOrEqual(
+          metrics.header.right,
+        );
+      }
+      expect(
+        metrics.documentScrollWidth,
+        `${width}px 出现横向滚动`,
+      ).toBeLessThanOrEqual(metrics.viewportWidth);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobile = await headerMetrics();
+    expect(mobile.titleTruncated, "手机宽度标题被截断").toBe(false);
+    expect(
+      mobile.titleArea.right - mobile.titleArea.left,
+      "手机宽度标题区被压扁",
+    ).toBeGreaterThanOrEqual(192);
+    expect(overlaps(mobile.titleArea, mobile.config), "手机宽度标题区与配置组重叠").toBe(false);
+    expect(mobile.action.top, "手机宽度操作按钮单独换行").toBeLessThan(mobile.config.bottom);
+    expect(mobile.action.bottom, "手机宽度操作按钮单独换行").toBeGreaterThan(mobile.config.top);
+    expect(mobile.config.bottom - mobile.config.top, "手机宽度配置组未换行").toBeGreaterThan(
+      mobile.triggers[0]!.bottom - mobile.triggers[0]!.top,
+    );
+    expect(mobile.documentScrollWidth, "手机宽度出现横向滚动").toBeLessThanOrEqual(
+      mobile.viewportWidth,
+    );
+  } finally {
+    await api("/api/config", {
+      method: "PATCH",
+      body: JSON.stringify({ defaultAgentId: "mock" }),
+    });
+  }
+});
+
 test("导入 agent 已有会话并展示对话框布局", async ({ page }) => {
   await page.goto(url);
   await page.getByRole("button", { name: "导入 agent 已有会话" }).click();
