@@ -1,6 +1,6 @@
 import { Readable, Writable } from "node:stream";
 import { join } from "node:path";
-import { agent, methods, ndJsonStream } from "@agentclientprotocol/sdk";
+import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk";
 
 const sessions = new Map();
 sessions.set("existing-session", {
@@ -12,6 +12,8 @@ sessions.set("existing-session", {
 });
 let counter = 0;
 const wideConfig = process.argv.includes("--wide-config");
+const singleActiveSession = process.argv.includes("--single-active-session");
+let activeSessionId = null;
 
 const DEFAULT_MODES = {
   currentModeId: "default",
@@ -150,6 +152,7 @@ const app = agent({ name: "mock-agent" })
   .onRequest(methods.agent.session.new, async ({ params }) => {
     counter += 1;
     const sessionId = "mock-session-" + counter;
+    activeSessionId = sessionId;
     const cwd = params.cwd || process.cwd();
     const title = wideConfig
       ? "TRAE · 2026/12/29 14:08:52"
@@ -163,6 +166,7 @@ const app = agent({ name: "mock-agent" })
       existing = { sessionId: params.sessionId, cwd: params.cwd, title: params.sessionId, cancelled: false };
       sessions.set(params.sessionId, existing);
     }
+    activeSessionId = params.sessionId;
     await sendText(client, params.sessionId, "loaded-history", "loaded history from agent");
     return { modes: DEFAULT_MODES, configOptions: configOptions() };
   })
@@ -184,6 +188,12 @@ const app = agent({ name: "mock-agent" })
     return { sessions: params.cursor ? [] : all, nextCursor: null };
   })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+    if (singleActiveSession && params.sessionId !== activeSessionId) {
+      throw RequestError.invalidParams(
+        { sessionId: params.sessionId },
+        "session is not active",
+      );
+    }
     const text = textOfPrompt(params);
     const session = sessions.get(params.sessionId) ?? {
       sessionId: params.sessionId,

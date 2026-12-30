@@ -54,6 +54,13 @@ clientCapabilities: {
 - `POST /api/sessions/import` 用 `session/load` 恢复上下文并写入本地会话；agent 不支持 `session/load` 时返回错误。
 - 同一 ACP sessionId 已存在时直接返回本地会话，不重复创建。
 
+## 会话切换兼容
+
+- 连接会记录当前激活的 ACP 会话；在发送 `session/prompt` 前若目标会话不是当前激活会话，且 agent 声明
+  `loadSession` 但未声明 `session/resume`，系统会先静默调用 `session/load` 激活目标会话。
+- 静默加载期间会丢弃该会话的历史回放更新，避免时间线重复；加载失败则回退为直接发送 prompt。
+- 该处理用于绕过 `codebuddy-code --acp` 等多会话切换异常，不影响声明 `session/resume` 或其他 agent 的行为。
+
 ## 时间线
 
 - `agent_message_chunk` / `agent_thought_chunk` 按 `messageId` 合并；

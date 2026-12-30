@@ -72,6 +72,10 @@ export class AcpConnection {
   private authUrl: string | null = null;
   private initResult: InitializeResponse | null = null;
   private closed = false;
+  /** 当前连接上最近激活的 ACP 会话。 */
+  private currentSessionId: string | null = null;
+  /** 静默加载期间需要丢弃历史回放更新的会话。 */
+  private readonly suppressedUpdateSessions = new Set<string>();
 
   private constructor(
     private readonly child: ChildProcess,
@@ -152,6 +156,7 @@ export class AcpConnection {
       .onNotification(
         methods.client.session.update,
         async ({ params }: { params: SessionNotification }) => {
+          if (instance?.suppressedUpdateSessions.has(params.sessionId)) return;
           options.onUpdate(params);
         },
       )
@@ -235,27 +240,61 @@ export class AcpConnection {
   }
 
   async newSession(cwd: string): Promise<NewSessionResponse> {
-    return withTimeout(
+    const response = await withTimeout(
       this.conn.agent.request(methods.agent.session.new, { cwd, mcpServers: [] }),
       SESSION_TIMEOUT_MS,
       "创建会话超时（" + SESSION_TIMEOUT_MS / 1000 + "s）",
     );
+    this.currentSessionId = response.sessionId;
+    return response;
   }
 
-  async loadSession(sessionId: string, cwd: string): Promise<LoadSessionResponse | null> {
+  async loadSession(
+    sessionId: string,
+    cwd: string,
+    options: { silent?: boolean } = {},
+  ): Promise<LoadSessionResponse | null> {
     if (!this.capabilities?.loadSession) return null;
-    return this.conn.agent.request(methods.agent.session.load, {
-      sessionId,
-      cwd,
-      mcpServers: [],
-    });
+    if (options.silent) this.suppressedUpdateSessions.add(sessionId);
+    try {
+      const response = await this.conn.agent.request(methods.agent.session.load, {
+        sessionId,
+        cwd,
+        mcpServers: [],
+      });
+      this.currentSessionId = sessionId;
+      return response;
+    } finally {
+      if (options.silent) this.suppressedUpdateSessions.delete(sessionId);
+    }
+  }
+
+  /**
+   * 在发送 prompt 前激活目标会话。
+   * 部分 agent（如 codebuddy-code）不能在已有连接上直接切换 prompt 目标，
+   * 需要重新 load 目标会话；声明 session/resume 的 agent 保持现有行为。
+   */
+  async activateSession(sessionId: string, cwd: string): Promise<void> {
+    if (this.currentSessionId === sessionId) return;
+    if (!this.capabilities?.loadSession || this.capabilities?.sessionCapabilities?.resume) return;
+    try {
+      await this.loadSession(sessionId, cwd, { silent: true });
+    } catch (error) {
+      this.options.log?.(
+        "debug",
+        "静默加载会话失败，直接发送 prompt：" +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
   }
 
   async prompt(sessionId: string, text: string): Promise<PromptResponse> {
-    return this.conn.agent.request(methods.agent.session.prompt, {
+    const response = await this.conn.agent.request(methods.agent.session.prompt, {
       sessionId,
       prompt: [{ type: "text" as const, text }],
     });
+    this.currentSessionId = sessionId;
+    return response;
   }
 
   async cancel(sessionId: string): Promise<void> {
@@ -291,6 +330,7 @@ export class AcpConnection {
 
   async closeSession(sessionId: string): Promise<void> {
     await this.conn.agent.request(methods.agent.session.close, { sessionId });
+    if (this.currentSessionId === sessionId) this.currentSessionId = null;
   }
 
   async listSessions(cwd?: string): Promise<ListSessionsResponse["sessions"] | null> {

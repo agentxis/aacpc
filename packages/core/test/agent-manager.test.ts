@@ -35,6 +35,7 @@ function createManager(options: {
   policy?: () => PermissionPolicy;
   defaultModel?: () => string | undefined;
   events?: { method: string; data: unknown }[];
+  args?: string[];
 } = {}) {
   const events = options.events ?? [];
   const dataDir = tempDir("aacpc-data-");
@@ -46,7 +47,11 @@ function createManager(options: {
     getDefaultModel: options.defaultModel,
     getPermissionPolicy: options.policy,
   });
-  manager.saveConfig("mock", { type: "custom", command: process.execPath, args: [fixture] });
+  manager.saveConfig("mock", {
+    type: "custom",
+    command: process.execPath,
+    args: options.args ?? [fixture],
+  });
   return { manager, events, cwd };
 }
 
@@ -90,6 +95,32 @@ describe("AgentManager", () => {
       "reasoning_effort",
       "context_window",
     ]);
+  });
+
+  it("switches prompts between sessions after silently activating the target", async () => {
+    const { manager, cwd } = createManager({ args: [fixture, "--single-active-session"] });
+    const first = await manager.newSession({ agentName: "mock", cwd });
+    const second = await manager.newSession({ agentName: "mock", cwd });
+
+    const secondRun = await manager.prompt({ sessionId: second.id, text: "second" });
+    expect(secondRun.status).toBe("OPEN");
+    const firstRun = await manager.prompt({ sessionId: first.id, text: "first" });
+    expect(firstRun.status).toBe("OPEN");
+    const secondAgain = await manager.prompt({ sessionId: second.id, text: "second again" });
+    expect(secondAgain.status).toBe("OPEN");
+
+    const firstEvents = (await manager.getEvents(first.id)).events;
+    expect(
+      firstEvents.some(
+        (event) =>
+          event.kind === "agent_message" && event.text === "loaded history from agent",
+      ),
+    ).toBe(false);
+    expect(
+      firstEvents.some(
+        (event) => event.kind === "agent_message" && event.text === "hello from mock: first",
+      ),
+    ).toBe(true);
   });
 
   it("applies configOptions returned when setModel switches model", async () => {

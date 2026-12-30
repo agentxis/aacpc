@@ -20,11 +20,12 @@ function tempDir() {
 async function connect(options: {
   onPermission?: (request: RequestPermissionRequest) => Promise<string | null>;
   onElicitation?: (request: CreateElicitationRequest) => Promise<{ action: "accept"; content?: Record<string, unknown> }>;
+  args?: string[];
 } = {}) {
   const updates: SessionNotification[] = [];
   const connection = await AcpConnection.create({
     command: process.execPath,
-    args: [fixture],
+    args: [fixture, ...(options.args ?? [])],
     env: {},
     cwd: tempDir(),
     onUpdate: (notification) => updates.push(notification),
@@ -89,6 +90,31 @@ describe("AcpConnection", () => {
     ]);
     await connection.authenticate("noop");
     await connection.closeSession(created.sessionId);
+  });
+
+  it("silently activates a previously created session before prompting", async () => {
+    const { connection, updates } = await connect({ args: ["--single-active-session"] });
+    const first = await connection.newSession(tempDir());
+    const second = await connection.newSession(tempDir());
+    expect(second.sessionId).not.toBe(first.sessionId);
+
+    const before = updates.length;
+    await expect(connection.prompt(first.sessionId, "hello")).rejects.toThrow(
+      "session is not active",
+    );
+    expect(updates.length).toBe(before);
+
+    await connection.activateSession(first.sessionId, tempDir());
+    expect(updates.length).toBe(before);
+    const response = await connection.prompt(first.sessionId, "hello");
+    expect(response.stopReason).toBe("end_turn");
+    expect(
+      updates.some(
+        (item) =>
+          item.update.sessionUpdate === "agent_message_chunk" &&
+          JSON.stringify(item.update.content).includes("loaded history from agent"),
+      ),
+    ).toBe(false);
   });
 
   it("bridges permission requests and tool updates", async () => {

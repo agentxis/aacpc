@@ -436,6 +436,7 @@ export class AgentManager {
       });
       throw new Error("会话无法恢复：" + reason + "，请新建会话");
     }
+    await connection.activateSession(session.id, session.cwd);
 
     const previousPermission = this.permissionOverrides.get(session.id);
     if (params.permissionPolicy !== undefined) {
