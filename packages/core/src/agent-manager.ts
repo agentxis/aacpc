@@ -515,7 +515,9 @@ export class AgentManager {
     connection: AcpConnection,
   ): Promise<void> {
     if (this.attachedSessions.get(session.agentName)?.has(session.id)) return;
-    const loaded = await connection.loadSession(session.id, session.cwd);
+    const loaded = await connection.loadSession(session.id, session.cwd, {
+      silent: session.eventCount > 0,
+    });
     if (!loaded) throw new Error("agent 不支持 loadSession");
     if (loaded.configOptions) {
       await this.updateStatus(session.id, { configOptions: loaded.configOptions });
@@ -544,7 +546,9 @@ export class AgentManager {
     const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
-    const loaded = await connection.loadSession(session.id, session.cwd);
+    const loaded = await connection.loadSession(session.id, session.cwd, {
+      silent: session.eventCount > 0,
+    });
     if (!loaded) throw new Error("agent 不支持 loadSession");
     if (loaded.configOptions) {
       await this.updateStatus(session.id, { configOptions: loaded.configOptions });

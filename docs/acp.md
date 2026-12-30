@@ -59,6 +59,7 @@ clientCapabilities: {
 - 连接会记录当前激活的 ACP 会话；在发送 `session/prompt` 前若目标会话不是当前激活会话，且 agent 声明
   `loadSession` 但未声明 `session/resume`，系统会先静默调用 `session/load` 激活目标会话。
 - 静默加载期间会丢弃该会话的历史回放更新，避免时间线重复；加载失败则回退为直接发送 prompt。
+- 重启后恢复本地已有事件的会话、或重开 CLOSED 会话时，也会静默加载并丢弃历史回放，避免本地时间线重复叠加。
 - 该处理用于绕过 `codebuddy-code --acp` 等多会话切换异常，不影响声明 `session/resume` 或其他 agent 的行为。
 
 ## 时间线
