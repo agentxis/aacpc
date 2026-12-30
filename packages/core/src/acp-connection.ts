@@ -20,6 +20,7 @@ import {
   type ReadTextFileRequest,
   type ReleaseTerminalRequest,
   type RequestPermissionRequest,
+  type ResumeSessionResponse,
   type SessionNotification,
   type SetSessionConfigOptionResponse,
   type TerminalOutputRequest,
@@ -249,6 +250,40 @@ export class AcpConnection {
       cwd,
       mcpServers: [],
     });
+  }
+
+  async resumeSession(sessionId: string, cwd: string): Promise<ResumeSessionResponse | null> {
+    if (!this.capabilities?.sessionCapabilities?.resume) return null;
+    return this.conn.agent.request(methods.agent.session.resume, {
+      sessionId,
+      cwd,
+      mcpServers: [],
+    });
+  }
+
+  /** 是否可以通过 session/load 或 session/resume 恢复已有会话。 */
+  get canRestoreSession(): boolean {
+    return Boolean(
+      this.capabilities?.loadSession || this.capabilities?.sessionCapabilities?.resume,
+    );
+  }
+
+  /**
+   * 恢复已有会话：支持 session/load 时优先（回放历史更新），
+   * 否则退回 session/resume（不重放历史，仅恢复会话状态）。
+   */
+  async restoreSession(
+    sessionId: string,
+    cwd: string,
+  ): Promise<{
+    modes?: LoadSessionResponse["modes"];
+    configOptions?: LoadSessionResponse["configOptions"];
+  } | null> {
+    if (this.capabilities?.loadSession) return this.loadSession(sessionId, cwd);
+    if (this.capabilities?.sessionCapabilities?.resume) {
+      return this.resumeSession(sessionId, cwd);
+    }
+    return null;
   }
 
   async prompt(sessionId: string, text: string): Promise<PromptResponse> {

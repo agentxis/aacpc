@@ -34,6 +34,7 @@ async function waitFor<T>(
 function createManager(options: {
   policy?: () => PermissionPolicy;
   defaultModel?: () => string | undefined;
+  fixtureArgs?: string[];
   events?: { method: string; data: unknown }[];
 } = {}) {
   const events = options.events ?? [];
@@ -46,7 +47,11 @@ function createManager(options: {
     getDefaultModel: options.defaultModel,
     getPermissionPolicy: options.policy,
   });
-  manager.saveConfig("mock", { type: "custom", command: process.execPath, args: [fixture] });
+  manager.saveConfig("mock", {
+    type: "custom",
+    command: process.execPath,
+    args: [fixture, ...(options.fixtureArgs ?? [])],
+  });
   return { manager, events, cwd };
 }
 
@@ -231,6 +236,28 @@ describe("AgentManager", () => {
     expect(after.find((item) => item.sessionId === "existing-session")?.imported).toBe(true);
     const again = await manager.importSession({ agentName: "mock", sessionId: "existing-session", cwd });
     expect(again.id).toBe("existing-session");
+  });
+
+  it("imports and reopens existing sessions via session/resume", async () => {
+    const { manager, cwd } = createManager({ fixtureArgs: ["--resume-only"] });
+    const available = await manager.listAgentSessions("mock");
+    expect(available.map((item) => item.sessionId)).toContain("existing-session");
+
+    const imported = await manager.importSession({
+      agentName: "mock",
+      sessionId: "existing-session",
+      cwd,
+    });
+    expect(imported.id).toBe("existing-session");
+    // session/resume 不重放历史更新，导入后本地事件为空是预期行为。
+    expect((await manager.getEvents(imported.id)).events).toEqual([]);
+
+    await manager.close(imported.id);
+    const reopened = await manager.reopen(imported.id);
+    expect(reopened.status).toBe("OPEN");
+
+    const prompted = await manager.prompt({ sessionId: imported.id, text: "hi" });
+    expect(prompted.stopReason).toBe("end_turn");
   });
 
   it("supports scheduled prompt source, onStart, and a per-prompt permission policy", async () => {
