@@ -33,6 +33,7 @@ ACP 让 agent 可以在不同编辑器之间复用；AACPC 给这套协议一个
 - 内置 36 个 agent 预设，包括 OpenCode、Claude Agent、Codex CLI、Gemini CLI、Qwen Code、DeepSeek Harness。
 - 流式 Markdown、打字机效果、思考过程、工具调用、计划与终端输出。
 - 权限确认与结构化 Elicitation 直接显示在对话流中，不弹全屏对话框，不阻塞切换会话，刷新后也能恢复待处理请求。
+- ACP 认证：agent 要求登录时，AACPC 展示其 `authMethods`、转发 agent 的登录链接，并在登录完成后自动重试新建会话。
 - 导入 agent 已有会话（基于 ACP `session/list` 与 `session/load`）。
 - 工作区：按目录聚合会话、收藏、归档、重命名、搜索与过滤。
 - 由 ACP `configOptions` 驱动的模型 / 推理强度 / 模式选择器。

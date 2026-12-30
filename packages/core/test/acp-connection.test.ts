@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { AcpConnection } from "../src/acp-connection";
+import { AcpConnection, isAuthRequiredError } from "../src/acp-connection";
 import type { CreateElicitationRequest, RequestPermissionRequest, SessionNotification } from "@agentclientprotocol/sdk";
 
 const fixture = fileURLToPath(new URL("./fixtures/mock-agent.mjs", import.meta.url));
@@ -20,11 +20,12 @@ function tempDir() {
 async function connect(options: {
   onPermission?: (request: RequestPermissionRequest) => Promise<string | null>;
   onElicitation?: (request: CreateElicitationRequest) => Promise<{ action: "accept"; content?: Record<string, unknown> }>;
+  args?: string[];
 } = {}) {
   const updates: SessionNotification[] = [];
   const connection = await AcpConnection.create({
     command: process.execPath,
-    args: [fixture],
+    args: [fixture, ...(options.args ?? [])],
     env: {},
     cwd: tempDir(),
     onUpdate: (notification) => updates.push(notification),
@@ -89,6 +90,36 @@ describe("AcpConnection", () => {
     ]);
     await connection.authenticate("noop");
     await connection.closeSession(created.sessionId);
+  });
+
+  it("surfaces ACP authentication requirements and auth URL notifications", async () => {
+    const authUrls: { authUrl: string; provider?: string }[] = [];
+    const connection = await AcpConnection.create({
+      command: process.execPath,
+      args: [fixture, "--auth"],
+      env: {},
+      cwd: tempDir(),
+      onUpdate: () => undefined,
+      onPermission: async () => "allow",
+      onElicitation: async () => ({ action: "accept", content: {} }),
+      onAuthUrl: (info) => authUrls.push(info),
+    });
+    connections.push(connection);
+    expect(connection.authInfo.methods.map((method) => method.id)).toEqual(["mock-login"]);
+    let failed: unknown;
+    try {
+      await connection.newSession(tempDir());
+    } catch (error) {
+      failed = error;
+    }
+    expect(isAuthRequiredError(failed)).toBe(true);
+    await connection.authenticate("mock-login");
+    expect(authUrls).toEqual([
+      { authUrl: "https://example.com/mock-login?provider=mock", provider: "mock" },
+    ]);
+    expect(connection.authInfo.url).toBeNull();
+    const created = await connection.newSession(tempDir());
+    expect(created.sessionId).toBeTruthy();
   });
 
   it("bridges permission requests and tool updates", async () => {

@@ -7,6 +7,7 @@ import {
   client,
   methods,
   ndJsonStream,
+  RequestError,
   type ClientConnection,
   type CreateElicitationRequest,
   type CreateElicitationResponse,
@@ -44,6 +45,7 @@ export interface AcpConnectionOptions {
   onUpdate: (notification: SessionNotification) => void;
   onPermission: (request: RequestPermissionRequest) => Promise<string | null>;
   onElicitation: (request: CreateElicitationRequest) => Promise<CreateElicitationResponse>;
+  onAuthUrl?: (info: { authUrl: string; provider?: string }) => void;
   onStderr?: (line: string) => void;
   onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
   log?: (level: "debug" | "info" | "warn" | "error", message: string) => void;
@@ -160,6 +162,10 @@ export class AcpConnection {
         const url = record?.authUrl ?? record?.url;
         if (typeof url === "string" && url.startsWith("http") && instance) {
           instance.authUrl = url;
+          options.onAuthUrl?.({
+            authUrl: url,
+            provider: typeof record?.provider === "string" ? record.provider : undefined,
+          });
         }
       });
 
@@ -230,6 +236,7 @@ export class AcpConnection {
   }
 
   async authenticate(methodId: string): Promise<void> {
+    this.authUrl = null;
     await this.conn.agent.request(methods.agent.authenticate, { methodId });
     this.authUrl = null;
   }
@@ -323,6 +330,25 @@ export class AcpConnection {
     }
     killTreeHard(this.child);
   }
+}
+
+/** ACP 认证要求错误（-32000 / data.category=auth）的统一识别。 */
+export function isAuthRequiredError(error: unknown): boolean {
+  if (error instanceof RequestError) {
+    const data = error.data && typeof error.data === "object" ? (error.data as Record<string, unknown>) : null;
+    return (
+      error.code === -32000 &&
+      (data?.category === "auth" || /authentication required/i.test(error.message))
+    );
+  }
+  const record = error && typeof error === "object" ? (error as Record<string, unknown>) : null;
+  if (!record) return false;
+  const data = record.data && typeof record.data === "object" ? (record.data as Record<string, unknown>) : null;
+  return (
+    record.code === -32000 &&
+    (data?.category === "auth" ||
+      (typeof record.message === "string" && /authentication required/i.test(record.message)))
+  );
 }
 
 async function readTextFile(params: ReadTextFileRequest): Promise<{ content: string }> {

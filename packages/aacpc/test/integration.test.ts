@@ -357,6 +357,69 @@ describe("aacpc server", () => {
     expect((await notFound.json()).code).toBe("not_found");
   });
 
+  it("handles agent authentication requirements end to end", async () => {
+    const authAgent = await call<{ id: string }>("/api/agents", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "authmock",
+        command: process.execPath,
+        args: [mockAgent, "--auth"],
+      }),
+    });
+    const denied = await raw("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({ agentId: authAgent.id, cwd: dataDir, title: "auth" }),
+    });
+    expect(denied.status).toBe(401);
+    const body = (await denied.json()) as {
+      code: string;
+      agentId: string;
+      authMethods: Array<{ id: string; name: string }>;
+    };
+    expect(body.code).toBe("auth_required");
+    expect(body.agentId).toBe("authmock");
+    expect(body.authMethods[0]?.id).toBe("mock-login");
+
+    const wsUrl = baseUrl().replace(/^http/, "ws") + "/ws?token=" + token;
+    const ws = new WebSocket(wsUrl);
+    const events: Array<{ type: string; agentId?: string; authUrl?: string; provider?: string }> = [];
+    ws.on("message", (data) => {
+      try {
+        events.push(JSON.parse(String(data)));
+      } catch {
+        // ignore malformed frames
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.on("open", () => resolve());
+      ws.on("error", reject);
+    });
+
+    const authenticated = await call<{ name: string; authMethods: string[] }>(
+      "/api/agents/" + authAgent.id + "/authenticate",
+      { method: "POST", body: JSON.stringify({ methodId: "mock-login" }) },
+    );
+    expect(authenticated.name).toBe("authmock");
+    expect(authenticated.authMethods).toContain("mock-login");
+
+    const created = await call<{ id: string; status: string }>("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({ agentId: authAgent.id, cwd: dataDir, title: "auth ok" }),
+    });
+    expect(created.status).toBe("idle");
+    await waitFor(async () =>
+      events.some((event) => event.type === "agent.auth" && event.authUrl) ? true : undefined,
+    );
+    expect(
+      events.some(
+        (event) =>
+          event.type === "agent.auth" && event.agentId === "authmock" && event.provider === "mock",
+      ),
+    ).toBe(true);
+    ws.close();
+    await call("/api/sessions/" + created.id, { method: "DELETE" });
+  });
+
   it("serves the built web app with SPA fallback", async () => {
     const index = await fetch(baseUrl() + "/");
     expect(index.status).toBe(200);

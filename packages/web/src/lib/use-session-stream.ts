@@ -160,7 +160,11 @@ export function useSessionStream(sessionId: string | undefined): SessionStream {
         if (event.type === "session.meta") setMeta(event.meta);
         if (event.type === "session.turn") setPrompting(event.phase === "start");
         if (event.type === "session.error") setError(event.message);
-        if (event.type === "session.auth") setError(translate("common.authRequired"));
+        if (event.type === "session.auth") {
+          const authMessage = translate("common.authRequired");
+          if (event.methods.length > 0) setError(authMessage);
+          else setError((current) => (current === authMessage ? null : current));
+        }
       }
     };
 

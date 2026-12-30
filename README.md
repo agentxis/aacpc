@@ -37,6 +37,8 @@ ACP makes agents portable across editors. AACPC gives that protocol a standalone
 - Streaming Markdown with typewriter reveal, reasoning traces, tool calls, plans, and terminal output.
 - Permission prompts and structured elicitation forms rendered inline in the conversation flow — switching sessions
   is never blocked by a modal dialog, and pending requests survive a page refresh.
+- ACP authentication: when an agent requires sign-in, AACPC shows its `authMethods`, relays the agent's sign-in
+  URL, and retries session creation after login.
 - Import existing sessions from any agent that supports ACP `session/list` and `session/load`.
 - Workspaces: group sessions by directory, favorite, archive, rename, search, and filter.
 - Model / reasoning-effort / mode selectors driven by ACP `configOptions`.

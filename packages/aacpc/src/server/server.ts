@@ -12,10 +12,12 @@ import { WebSocket } from "ws";
 import { z } from "zod";
 
 import {
+  AgentAuthRequiredError,
   AgentManager,
   ScheduleError,
   ScheduleService,
   ScheduleStore,
+  type AuthMethodInfo as CoreAuthMethodInfo,
   type AgentInfo as CoreAgentInfo,
   type PermissionRequest as CorePermissionRequest,
   type ScheduleTask as CoreScheduleTask,
@@ -151,6 +153,46 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       const payload = data as { sessionId: string; event: CoreSessionEvent };
       const mapped = toServerEvent(payload.event, payload.sessionId);
       if (mapped) broadcast(mapped);
+      return;
+    }
+    if (method === "agent.auth") {
+      const payload = data as {
+        agent: string;
+        methods: CoreAuthMethodInfo[];
+        authUrl?: string;
+        provider?: string;
+        required?: boolean;
+      };
+      broadcast({
+        type: "agent.auth",
+        agentId: payload.agent,
+        seq: nextSeq(),
+        at: new Date().toISOString(),
+        methods: payload.methods,
+        ...(payload.authUrl ? { authUrl: payload.authUrl } : {}),
+        ...(payload.provider ? { provider: payload.provider } : {}),
+        ...(payload.required !== undefined ? { required: payload.required } : {}),
+      });
+      return;
+    }
+    if (method === "session.auth") {
+      const payload = data as {
+        sessionId: string;
+        methods: CoreAuthMethodInfo[];
+        authUrl?: string;
+        provider?: string;
+        required?: boolean;
+      };
+      broadcast({
+        type: "session.auth",
+        sessionId: payload.sessionId,
+        seq: nextSeq(),
+        at: new Date().toISOString(),
+        methods: payload.methods,
+        ...(payload.authUrl ? { authUrl: payload.authUrl } : {}),
+        ...(payload.provider ? { provider: payload.provider } : {}),
+        ...(payload.required !== undefined ? { required: payload.required } : {}),
+      });
       return;
     }
     if (method === "session.status") {
@@ -412,7 +454,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (!parsed.success) {
       return reply.code(400).send({ code: "invalid_input", message: "认证方式无效" });
     }
-    return manager.authenticate(id, parsed.data.methodId);
+    try {
+      return await manager.authenticate(id, parsed.data.methodId);
+    } catch (error) {
+      return reply.code(401).send({
+        code: "auth_failed",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   });
 
   app.get("/api/sessions", async () => (await manager.listSessions()).map(toSessionListItem));
@@ -431,14 +480,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return reply.code(400).send({ code: "invalid_input", message: "会话参数无效" });
     }
     const input = parsed.data as CreateSessionRequest;
-    const session = await manager.newSession({
-      agentName: input.agentId,
-      cwd: input.cwd,
-      name: input.title,
-      model: input.model,
-      mode: input.mode,
-    });
-    return reply.send(toSessionMeta(session));
+    try {
+      const session = await manager.newSession({
+        agentName: input.agentId,
+        cwd: input.cwd,
+        name: input.title,
+        model: input.model,
+        mode: input.mode,
+      });
+      return reply.send(toSessionMeta(session));
+    } catch (error) {
+      if (error instanceof AgentAuthRequiredError) {
+        return reply.code(401).send({
+          code: "auth_required",
+          message: error.message,
+          agentId: error.agentName,
+          authMethods: error.methods,
+        });
+      }
+      throw error;
+    }
   });
 
   app.post("/api/sessions/import", async (request, reply) => {
@@ -629,7 +690,22 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (!parsed.success) {
       return reply.code(400).send({ code: "invalid_input", message: "认证方式无效" });
     }
-    await manager.authenticate(session.agentName, parsed.data.methodId);
+    try {
+      await manager.authenticate(session.agentName, parsed.data.methodId);
+    } catch (error) {
+      return reply.code(401).send({
+        code: "auth_failed",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    broadcast({
+      type: "session.auth",
+      sessionId: id,
+      seq: nextSeq(),
+      at: new Date().toISOString(),
+      methods: [],
+      required: false,
+    });
     return reply.send(toSessionMeta((await manager.getSession(id)) ?? session));
   });
 
