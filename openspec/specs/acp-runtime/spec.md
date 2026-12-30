@@ -59,23 +59,30 @@ AACPC SHALL 为每个已配置的 agent 至多维护一个活的 ACP 连接；�
 
 ### Requirement: 会话恢复
 
-AACPC SHALL 在用户对 CLOSED 会话继续发送消息或显式重开时，先通过 session/load 恢复 ACP 会话及其 configOptions。若 agent 不支持 session/load 或加载失败，系统 SHALL 将会话置为 ERROR 并返回可理解的错误，且 SHALL NOT 静默覆盖本地历史。
+AACPC SHALL 在用户对 CLOSED 会话继续发送消息或显式重开时，先恢复 ACP 会话及其 configOptions：agent 支持 `loadSession` 时 SHALL 优先调用 `session/load`；否则若 agent 声明 `sessionCapabilities.resume`，SHALL 调用 `session/resume`。若 agent 两者均不支持或恢复失败，系统 SHALL 将会话置为 ERROR 并返回可理解的错误，且 SHALL NOT 静默覆盖本地历史。
 
 #### Scenario: 支持会话加载
 
-- **WHEN** 会话处于 CLOSED 且其 agent 支持 session/load
+- **WHEN** 会话处于 CLOSED 且其 agent 支持 `session/load`
 - **THEN** 用户在会话中发送消息时系统先加载旧 ACP 会话并更新 configOptions
+- **AND** 消息随后被发送给 agent
+
+#### Scenario: 支持会话恢复
+
+- **WHEN** 会话处于 CLOSED 且其 agent 仅声明 `sessionCapabilities.resume`
+- **THEN** 用户在会话中发送消息时系统调用 `session/resume` 恢复 ACP 会话并更新 configOptions
+- **AND** 本地历史事件仍然保留
 - **AND** 消息随后被发送给 agent
 
 #### Scenario: 不支持会话加载
 
-- **WHEN** 用户尝试恢复 CLOSED 会话但其 agent 不支持 session/load
+- **WHEN** 用户尝试恢复 CLOSED 会话但其 agent 不支持 `session/load` 或 `session/resume`
 - **THEN** 系统将会话状态置为 ERROR 并提示新建会话
 - **AND** 本地历史事件仍然保留
 
 #### Scenario: 显式重开
 
-- **WHEN** 用户对 CLOSED 会话执行重开且 agent 支持 session/load
+- **WHEN** 用户对 CLOSED 会话执行重开且 agent 支持 `session/load` 或 `session/resume`
 - **THEN** 会话恢复为 OPEN 且清空上一次错误
 
 ### Requirement: 权限请求与 Elicitation
@@ -171,7 +178,7 @@ AACPC SHALL 将 agent 发来的 session/update 归一化到会话时间线：同
 
 ### Requirement: 导入 Agent 已有会话
 
-AACPC SHALL 在 agent 声明 `sessionCapabilities.list` 时通过 `session/list` 分页列出其已有会话并标记本地是否已导入。导入已有会话 SHALL 要求 agent 支持 `session/load`；系统 SHALL 先建立本地会话记录，再调用 `session/load` 恢复上下文并记录加载期间的历史更新。加载失败时 SHALL 删除刚建立的本地记录并返回错误。对已存在的本地会话再次导入 SHALL 直接返回已有本地会话。
+AACPC SHALL 在 agent 声明 `sessionCapabilities.list` 时通过 `session/list` 分页列出其已有会话并标记本地是否已导入。导入已有会话 SHALL 要求 agent 支持 `session/load` 或 `session/resume`；系统 SHALL 先建立本地会话记录，再优先调用 `session/load` 恢复上下文并记录加载期间的历史更新，或在仅支持 `session/resume` 时调用 `session/resume` 恢复会话状态（不重放历史更新）。加载失败时 SHALL 删除刚建立的本地记录并返回错误。对已存在的本地会话再次导入 SHALL 直接返回已有本地会话。
 
 #### Scenario: 列出已有会话
 
@@ -184,9 +191,16 @@ AACPC SHALL 在 agent 声明 `sessionCapabilities.list` 时通过 `session/list`
 - **THEN** 系统创建本地会话并调用 `session/load`
 - **AND** 加载期间产生的 agent 历史更新被记录到该会话事件中
 
+#### Scenario: 通过 session/resume 导入已有会话
+
+- **WHEN** 用户选择某个尚未导入的会话且 agent 仅声明 `sessionCapabilities.resume`
+- **THEN** 系统创建本地会话并调用 `session/resume`
+- **AND** 会话恢复为 OPEN 并标记为已导入
+- **AND** 本地事件在 agent 不重放历史更新时保持为空，直到产生新的 prompt
+
 #### Scenario: agent 不支持 session/load
 
-- **WHEN** 用户尝试导入会话但 agent 不支持 `session/load`
+- **WHEN** 用户尝试导入会话但 agent 不支持 `session/load` 与 `session/resume`
 - **THEN** 系统返回明确错误且不保留本地会话记录
 
 ### Requirement: 会话配置项响应同步
@@ -213,6 +227,21 @@ AACPC SHALL 在调用 `session/set_config_option` 后优先使用 agent 响应�
 
 - **WHEN** 用户通过 `setModel` 切换模型且 agent 返回新的 `configOptions`
 - **THEN** 会话状态立即应用这些配置项
+
+### Requirement: ACP 错误详情透传
+
+AACPC SHALL 在恢复或导入已有会话的 ACP 请求失败时，将 agent 错误负载中的可读详情（字符串形式的 `data`，或 `data.details` / `data.detail` / `data.message`）附加到返回给用户的错误消息中，且 SHALL NOT 仅返回 JSON-RPC 的通用错误标题（如 `Internal error`）。当错误负载没有可读详情时，SHALL 保持原错误消息不变。
+
+#### Scenario: 导入被占用的会话
+
+- **WHEN** agent 对 `session/resume` 返回 `-32603` 错误，消息为 `Internal error`，`data.details` 为 `session "..." is already owned by an active write handle`
+- **THEN** 导入接口返回的错误消息包含该 `data.details` 文本
+- **AND** AACPC 删除刚建立的本地会话记录
+
+#### Scenario: 详情缺失时保持原错误
+
+- **WHEN** agent 返回的错误没有可读的 `data` 详情
+- **THEN** AACPC 保持原错误消息不变
 
 ### Requirement: 已有会话恢复不回放历史
 

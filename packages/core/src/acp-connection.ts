@@ -20,6 +20,7 @@ import {
   type ReadTextFileRequest,
   type ReleaseTerminalRequest,
   type RequestPermissionRequest,
+  type ResumeSessionResponse,
   type SessionNotification,
   type SetSessionConfigOptionResponse,
   type TerminalOutputRequest,
@@ -64,6 +65,30 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
       },
     );
   });
+}
+
+function acpErrorDetail(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const data = (error as { data?: unknown }).data;
+  if (typeof data === "string") return data.trim() || undefined;
+  if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    for (const key of ["details", "detail", "message"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  return undefined;
+}
+
+/** 将 ACP 错误负载中的可读详情补进错误消息，避免只显示通用 Internal error。 */
+function withAcpErrorDetail(error: unknown): Error {
+  const base = error instanceof Error ? error : new Error(String(error));
+  const detail = acpErrorDetail(error);
+  if (detail && !base.message.includes(detail)) {
+    base.message = base.message + "：" + detail;
+  }
+  return base;
 }
 
 export class AcpConnection {
@@ -260,6 +285,47 @@ export class AcpConnection {
       });
     } finally {
       if (options.silent) this.suppressedUpdateSessions.delete(sessionId);
+    }
+  }
+
+  async resumeSession(sessionId: string, cwd: string): Promise<ResumeSessionResponse | null> {
+    if (!this.capabilities?.sessionCapabilities?.resume) return null;
+    return this.conn.agent.request(methods.agent.session.resume, {
+      sessionId,
+      cwd,
+      mcpServers: [],
+    });
+  }
+
+  /** 是否可以通过 session/load 或 session/resume 恢复已有会话。 */
+  get canRestoreSession(): boolean {
+    return Boolean(
+      this.capabilities?.loadSession || this.capabilities?.sessionCapabilities?.resume,
+    );
+  }
+
+  /**
+   * 恢复已有会话：支持 session/load 时优先（可静默加载以抑制历史回放），
+   * 否则退回 session/resume（不重放历史，仅恢复会话状态）。
+   */
+  async restoreSession(
+    sessionId: string,
+    cwd: string,
+    options: { silent?: boolean } = {},
+  ): Promise<{
+    modes?: LoadSessionResponse["modes"];
+    configOptions?: LoadSessionResponse["configOptions"];
+  } | null> {
+    try {
+      if (this.capabilities?.loadSession) {
+        return await this.loadSession(sessionId, cwd, options);
+      }
+      if (this.capabilities?.sessionCapabilities?.resume) {
+        return await this.resumeSession(sessionId, cwd);
+      }
+      return null;
+    } catch (error) {
+      throw withAcpErrorDetail(error);
     }
   }
 

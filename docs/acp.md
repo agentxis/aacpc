@@ -1,6 +1,6 @@
 # ACP 实现
 
-SDK：`@agentclientprotocol/sdk@2.12.0`，使用默认入口（稳定 ACP v1）。
+SDK：`@agentclientprotocol/sdk@2.16.1`，使用默认入口（稳定 ACP v1）。
 ACP v2 仍是 Preview，本版不实现。
 
 ## 方法映射
@@ -10,7 +10,8 @@ ACP v2 仍是 Preview，本版不实现。
 | `initialize` | C→A | 声明 fs/terminal/plan/session.notices/elicitation 能力，记录 agentCapabilities/authMethods |
 | `authenticate` | C→A | 认证卡片，按 methodId 调用 |
 | `session/new` | C→A | cwd + mcpServers: [] |
-| `session/load` | C→A | 恢复 CLOSED 会话或导入 agent 已有会话，更新 configOptions/modes |
+| `session/load` | C→A | 恢复 CLOSED 会话或导入 agent 已有会话，更新 configOptions/modes；agent 支持时优先使用 |
+| `session/resume` | C→A | 仅当 agent 声明 `sessionCapabilities.resume` 且不支持 `session/load` 时恢复/导入已有会话（不重放历史更新） |
 | `session/list` | C→A | 列出 agent 已有会话，支持 cursor 分页；仅当 agent 声明 `sessionCapabilities.list` 时可用 |
 | `session/close` | C→A | 关闭会话时释放 ACP 会话（失败不阻塞本地关闭） |
 | `session/prompt` | C→A | 文本 blocks；等待 stopReason |
@@ -51,7 +52,8 @@ clientCapabilities: {
 ## 导入已有会话
 
 - `GET /api/agents/:id/sessions` 调用 `session/list` 并返回当前 agent 的会话列表（含 `imported` 标记）。
-- `POST /api/sessions/import` 用 `session/load` 恢复上下文并写入本地会话；agent 不支持 `session/load` 时返回错误。
+- `POST /api/sessions/import` 用 `session/load` 或 `session/resume` 恢复会话并写入本地会话：agent 支持 `session/load` 时优先使用（回放历史），仅支持 `session/resume` 时使用 resume（不重放历史更新）；两者都不支持时返回错误。
+- 恢复/导入失败时错误消息会保留 agent 返回的可读详情（如 `data.details`）；若 agent 报告会话被其他进程占用（例如 dsh 的 `is already owned by an active write handle`），需先在原 agent 中关闭该会话或改选其他会话。
 - 同一 ACP sessionId 已存在时直接返回本地会话，不重复创建。
 - 服务重启后恢复已有本地事件的会话，或重开 CLOSED 会话时，系统以静默方式调用 `session/load` 并丢弃历史回放更新，避免本地时间线重复；新导入会话仍正常接收回放。
 

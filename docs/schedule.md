@@ -20,7 +20,7 @@ AACPC 在本地服务进程内维护 Host 级定时任务：任务独立于会�
 - 目标会话正在运行时任务延后重试，不消耗 occurrence；同一任务同时只允许一次投递。
 - `new` 目标连续投递有最小间隔，避免创建会话风暴。
 - 投递前先把目标会话写入任务的 `pendingDelivery`，服务重启后会复用它，不会为同一次投递重复新建会话。
-- 服务重启后，既有会话目标首次 prompt 时会按需调用 ACP `session/load`；agent 不支持 `session/load` 时任务会记录错误。
+- 服务重启后，既有会话目标首次 prompt 时会按需调用 ACP `session/load` 或 `session/resume`；agent 两者都不支持时任务会记录错误。
 
 ## 权限与无人值守
 

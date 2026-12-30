@@ -43,11 +43,11 @@ as closed.
 
 - The session `cwd` is passed to ACP `session/new`, so the agent starts in the directory the user chose.
 - Cancelling a prompt does not kill the agent.
-- Closing a session releases its ACP session; agents that support `session/load` can reopen it.
+- Closing a session releases its ACP session; agents that support `session/load` or `session/resume` can reopen it.
 - After a server restart, the next prompt reconnects the agent and creates/loads the ACP session. Local history is
   preserved, but agent-side context may be lost.
 - Agents that advertise `sessionCapabilities.list` can have their existing sessions listed with `session/list` and
-  imported with `session/load`.
+  imported with `session/load` (preferred) or `session/resume`.
 
 ## Event flow
 
@@ -78,7 +78,7 @@ never returned to the browser in plaintext. `config.json` also stores `defaultAg
 
 - `ScheduleService` runs in the AACPC server process and dispatches due tasks to sessions via ACP `session/prompt`.
 - Tasks live in the `schedule_task` table, independent of sessions, and survive restarts. See [schedule.md](schedule.md).
-- Manager restart recovery lazily calls `session/load` before prompting a session that is not attached to the current ACP connection.
+- Manager restart recovery lazily calls `session/load` or `session/resume` before prompting a session that is not attached to the current ACP connection.
 - Scheduled user messages carry `source: "schedule"` and a `scheduleId`, rendered with a badge in the timeline.
 
 ## Security
