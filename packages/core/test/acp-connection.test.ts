@@ -184,6 +184,24 @@ describe("AcpConnection", () => {
     );
   });
 
+  it("suppresses replay updates during silent session load", async () => {
+    const { connection, updates } = await connect();
+    const loaded = await connection.loadSession("existing-session", process.cwd(), {
+      silent: true,
+    });
+    expect(loaded).not.toBeNull();
+    expect(updates).toEqual([]);
+  });
+
+  it("forwards silent to session/load from restoreSession", async () => {
+    const { connection, updates } = await connect();
+    const restored = await connection.restoreSession("existing-session", process.cwd(), {
+      silent: true,
+    });
+    expect(restored).not.toBeNull();
+    expect(updates).toEqual([]);
+  });
+
   it("sends session/cancel and keeps the connection alive", async () => {
     const { connection, updates } = await connect();
     const created = await connection.newSession(tempDir());

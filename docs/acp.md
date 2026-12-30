@@ -55,6 +55,7 @@ clientCapabilities: {
 - `POST /api/sessions/import` 用 `session/load` 或 `session/resume` 恢复会话并写入本地会话：agent 支持 `session/load` 时优先使用（回放历史），仅支持 `session/resume` 时使用 resume（不重放历史更新）；两者都不支持时返回错误。
 - 恢复/导入失败时错误消息会保留 agent 返回的可读详情（如 `data.details`）；若 agent 报告会话被其他进程占用（例如 dsh 的 `is already owned by an active write handle`），需先在原 agent 中关闭该会话或改选其他会话。
 - 同一 ACP sessionId 已存在时直接返回本地会话，不重复创建。
+- 服务重启后恢复已有本地事件的会话，或重开 CLOSED 会话时，系统以静默方式调用 `session/load` 并丢弃历史回放更新，避免本地时间线重复；新导入会话仍正常接收回放。
 
 ## 时间线
 

@@ -97,6 +97,8 @@ export class AcpConnection {
   private authUrl: string | null = null;
   private initResult: InitializeResponse | null = null;
   private closed = false;
+  /** 静默加载期间需要丢弃历史回放更新的会话。 */
+  private readonly suppressedUpdateSessions = new Set<string>();
 
   private constructor(
     private readonly child: ChildProcess,
@@ -177,6 +179,7 @@ export class AcpConnection {
       .onNotification(
         methods.client.session.update,
         async ({ params }: { params: SessionNotification }) => {
+          if (instance?.suppressedUpdateSessions.has(params.sessionId)) return;
           options.onUpdate(params);
         },
       )
@@ -267,13 +270,22 @@ export class AcpConnection {
     );
   }
 
-  async loadSession(sessionId: string, cwd: string): Promise<LoadSessionResponse | null> {
+  async loadSession(
+    sessionId: string,
+    cwd: string,
+    options: { silent?: boolean } = {},
+  ): Promise<LoadSessionResponse | null> {
     if (!this.capabilities?.loadSession) return null;
-    return this.conn.agent.request(methods.agent.session.load, {
-      sessionId,
-      cwd,
-      mcpServers: [],
-    });
+    if (options.silent) this.suppressedUpdateSessions.add(sessionId);
+    try {
+      return await this.conn.agent.request(methods.agent.session.load, {
+        sessionId,
+        cwd,
+        mcpServers: [],
+      });
+    } finally {
+      if (options.silent) this.suppressedUpdateSessions.delete(sessionId);
+    }
   }
 
   async resumeSession(sessionId: string, cwd: string): Promise<ResumeSessionResponse | null> {
@@ -293,18 +305,21 @@ export class AcpConnection {
   }
 
   /**
-   * 恢复已有会话：支持 session/load 时优先（回放历史更新），
+   * 恢复已有会话：支持 session/load 时优先（可静默加载以抑制历史回放），
    * 否则退回 session/resume（不重放历史，仅恢复会话状态）。
    */
   async restoreSession(
     sessionId: string,
     cwd: string,
+    options: { silent?: boolean } = {},
   ): Promise<{
     modes?: LoadSessionResponse["modes"];
     configOptions?: LoadSessionResponse["configOptions"];
   } | null> {
     try {
-      if (this.capabilities?.loadSession) return await this.loadSession(sessionId, cwd);
+      if (this.capabilities?.loadSession) {
+        return await this.loadSession(sessionId, cwd, options);
+      }
       if (this.capabilities?.sessionCapabilities?.resume) {
         return await this.resumeSession(sessionId, cwd);
       }

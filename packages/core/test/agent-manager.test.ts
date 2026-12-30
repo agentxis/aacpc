@@ -349,6 +349,12 @@ describe("AgentManager", () => {
     const recorded = (await second.getEvents(session.id)).events;
     expect(
       recorded.some(
+        (event) =>
+          event.kind === "agent_message" && event.text === "loaded history from agent",
+      ),
+    ).toBe(false);
+    expect(
+      recorded.some(
         (event) => event.kind === "agent_message" && event.text?.includes("after restart"),
       ),
     ).toBe(true);
