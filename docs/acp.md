@@ -53,6 +53,7 @@ clientCapabilities: {
 - `GET /api/agents/:id/sessions` 调用 `session/list` 并返回当前 agent 的会话列表（含 `imported` 标记）。
 - `POST /api/sessions/import` 用 `session/load` 恢复上下文并写入本地会话；agent 不支持 `session/load` 时返回错误。
 - 同一 ACP sessionId 已存在时直接返回本地会话，不重复创建。
+- 服务重启后恢复已有本地事件的会话，或重开 CLOSED 会话时，系统以静默方式调用 `session/load` 并丢弃历史回放更新，避免本地时间线重复；新导入会话仍正常接收回放。
 
 ## 时间线
 

@@ -72,6 +72,8 @@ export class AcpConnection {
   private authUrl: string | null = null;
   private initResult: InitializeResponse | null = null;
   private closed = false;
+  /** 静默加载期间需要丢弃历史回放更新的会话。 */
+  private readonly suppressedUpdateSessions = new Set<string>();
 
   private constructor(
     private readonly child: ChildProcess,
@@ -152,6 +154,7 @@ export class AcpConnection {
       .onNotification(
         methods.client.session.update,
         async ({ params }: { params: SessionNotification }) => {
+          if (instance?.suppressedUpdateSessions.has(params.sessionId)) return;
           options.onUpdate(params);
         },
       )
@@ -242,13 +245,22 @@ export class AcpConnection {
     );
   }
 
-  async loadSession(sessionId: string, cwd: string): Promise<LoadSessionResponse | null> {
+  async loadSession(
+    sessionId: string,
+    cwd: string,
+    options: { silent?: boolean } = {},
+  ): Promise<LoadSessionResponse | null> {
     if (!this.capabilities?.loadSession) return null;
-    return this.conn.agent.request(methods.agent.session.load, {
-      sessionId,
-      cwd,
-      mcpServers: [],
-    });
+    if (options.silent) this.suppressedUpdateSessions.add(sessionId);
+    try {
+      return await this.conn.agent.request(methods.agent.session.load, {
+        sessionId,
+        cwd,
+        mcpServers: [],
+      });
+    } finally {
+      if (options.silent) this.suppressedUpdateSessions.delete(sessionId);
+    }
   }
 
   async prompt(sessionId: string, text: string): Promise<PromptResponse> {
