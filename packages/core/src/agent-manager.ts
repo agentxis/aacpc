@@ -508,14 +508,14 @@ export class AgentManager {
     this.attachedSessions.get(session.agentName)?.delete(session.id);
   }
 
-  /** 确保当前 ACP 连接上存在该 session；重启后首次 prompt 会按需 session/load。 */
+  /** 确保当前 ACP 连接上存在该 session；重启后首次 prompt 会按需恢复会话。 */
   private async ensureSessionAttached(
     session: SessionRecord,
     connection: AcpConnection,
   ): Promise<void> {
     if (this.attachedSessions.get(session.agentName)?.has(session.id)) return;
-    const loaded = await connection.loadSession(session.id, session.cwd);
-    if (!loaded) throw new Error("agent 不支持 loadSession");
+    const loaded = await connection.restoreSession(session.id, session.cwd);
+    if (!loaded) throw new Error("agent 不支持 session/load 或 session/resume，无法恢复会话");
     if (loaded.configOptions) {
       await this.updateStatus(session.id, { configOptions: loaded.configOptions });
     }
@@ -543,8 +543,8 @@ export class AgentManager {
     const session = await this.sessions.get(sessionId);
     if (!session) throw new Error("会话不存在");
     const connection = await this.connect(session.agentName);
-    const loaded = await connection.loadSession(session.id, session.cwd);
-    if (!loaded) throw new Error("agent 不支持 loadSession");
+    const loaded = await connection.restoreSession(session.id, session.cwd);
+    if (!loaded) throw new Error("agent 不支持 session/load 或 session/resume，无法恢复会话");
     if (loaded.configOptions) {
       await this.updateStatus(session.id, { configOptions: loaded.configOptions });
     }
@@ -574,8 +574,8 @@ export class AgentManager {
     const existing = await this.sessions.get(input.sessionId);
     if (existing) return existing;
     const connection = await this.connect(input.agentName);
-    if (!connection.capabilities?.loadSession) {
-      throw new Error("该 agent 不支持 session/load，无法导入已有会话");
+    if (!connection.canRestoreSession) {
+      throw new Error("该 agent 不支持 session/load 或 session/resume，无法导入已有会话");
     }
     const cwd = this.normalizeCwd(input.cwd);
     const now = new Date().toISOString();
@@ -592,8 +592,10 @@ export class AgentManager {
     };
     const saved = await this.sessions.upsert(session);
     try {
-      const loaded = await connection.loadSession(input.sessionId, cwd);
-      if (!loaded) throw new Error("该 agent 不支持 session/load，无法导入已有会话");
+      const loaded = await connection.restoreSession(input.sessionId, cwd);
+      if (!loaded) {
+        throw new Error("该 agent 不支持 session/load 或 session/resume，无法导入已有会话");
+      }
       const updated = await this.sessions.update(input.sessionId, {
         status: "OPEN",
         modes: loaded.modes ?? saved.modes,

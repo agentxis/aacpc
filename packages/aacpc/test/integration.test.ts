@@ -333,6 +333,38 @@ describe("aacpc server", () => {
     await call("/api/sessions/existing-session", { method: "DELETE" });
   });
 
+  it("imports sessions from an agent that only supports session/resume", async () => {
+    const agent = await call<{ id: string }>("/api/agents", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "mock-resume",
+        command: process.execPath,
+        args: [mockAgent, "--resume-only"],
+      }),
+    });
+    const available = await call<Array<{ sessionId: string }>>(
+      "/api/agents/" + agent.id + "/sessions",
+    );
+    expect(available.some((item) => item.sessionId === "existing-session")).toBe(true);
+    const imported = await call<{ id: string; title: string }>("/api/sessions/import", {
+      method: "POST",
+      body: JSON.stringify({
+        agentId: agent.id,
+        sessionId: "existing-session",
+        cwd: dataDir,
+        title: "resume 导入",
+      }),
+    });
+    expect(imported.id).toBe("existing-session");
+    await call("/api/sessions/" + imported.id + "/close", { method: "POST" });
+    const reopened = await call<{ status: string }>(
+      "/api/sessions/" + imported.id + "/reopen",
+      { method: "POST" },
+    );
+    expect(reopened.status).toBe("idle");
+    await call("/api/sessions/" + imported.id, { method: "DELETE" });
+  });
+
   it("manages workspaces and rejects unknown API paths", async () => {
     const project = join(dataDir, "project");
     const created = await call<{ path: string; registered: boolean }>("/api/workspaces", {

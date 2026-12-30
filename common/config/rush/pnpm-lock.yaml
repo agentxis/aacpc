@@ -16,8 +16,8 @@ importers:
   ../../packages/aacpc:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.12.0
-        version: 2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+        specifier: 2.16.1
+        version: 2.16.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@fastify/compress':
         specifier: ^8.3.0
         version: 8.3.1
@@ -171,8 +171,8 @@ importers:
   ../../packages/core:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.12.0
-        version: 2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+        specifier: 2.16.1
+        version: 2.16.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@deepseek-ai/dsh-util-time':
         specifier: 0.3.0-rc.2
         version: 0.3.0-rc.2
@@ -202,8 +202,8 @@ importers:
   ../../packages/protocol:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.12.0
-        version: 2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+        specifier: 2.16.1
+        version: 2.16.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
     devDependencies:
       typescript:
         specifier: 7.0.2
@@ -249,8 +249,8 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@agentclientprotocol/sdk':
-        specifier: 2.12.0
-        version: 2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+        specifier: 2.16.1
+        version: 2.16.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@playwright/test':
         specifier: 1.66.0
         version: 1.66.0
@@ -299,8 +299,8 @@ packages:
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
 
-  '@agentclientprotocol/sdk@2.12.0':
-    resolution: {integrity: sha512-nSkamfY4Lw9/AVBU5G5V9p82ScXhANDMBybQwcPH/9+euUtZm04/VFUMaLj4gLFEXxQEy+QP1VQiKgSRbYVIPg==}
+  '@agentclientprotocol/sdk@2.16.1':
+    resolution: {integrity: sha512-3+rJtBJ5DIKW6pqMV1Ny1rLi3SNlnOrvOZleS5TzFHpj/kvzqhrqIjW6duuroxxy0Wluiykw6uOM487Qda78QA==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       zod: ^3.25.76 || ^4.0.0
@@ -3883,7 +3883,7 @@ snapshots:
 
   '@adobe/css-tools@4.5.0': {}
 
-  '@agentclientprotocol/sdk@2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.16.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
     optionalDependencies:

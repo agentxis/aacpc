@@ -20,11 +20,12 @@ function tempDir() {
 async function connect(options: {
   onPermission?: (request: RequestPermissionRequest) => Promise<string | null>;
   onElicitation?: (request: CreateElicitationRequest) => Promise<{ action: "accept"; content?: Record<string, unknown> }>;
+  args?: string[];
 } = {}) {
   const updates: SessionNotification[] = [];
   const connection = await AcpConnection.create({
     command: process.execPath,
-    args: [fixture],
+    args: [fixture, ...(options.args ?? [])],
     env: {},
     cwd: tempDir(),
     onUpdate: (notification) => updates.push(notification),
@@ -160,6 +161,26 @@ describe("AcpConnection", () => {
     const sessions = await connection.listSessions();
     expect(sessions?.map((item) => item.sessionId)).toEqual(
       expect.arrayContaining(["existing-session", created.sessionId]),
+    );
+  });
+
+  it("resumes sessions when the agent only supports session/resume", async () => {
+    const { connection, updates } = await connect({ args: ["--resume-only"] });
+    expect(connection.capabilities?.loadSession).toBeFalsy();
+    expect(connection.capabilities?.sessionCapabilities?.resume).toBeTruthy();
+    expect(connection.canRestoreSession).toBe(true);
+    expect(await connection.loadSession("existing-session", process.cwd())).toBeNull();
+
+    const resumed = await connection.restoreSession("existing-session", process.cwd());
+    expect(resumed).not.toBeNull();
+    expect(resumed?.configOptions?.[0]?.id).toBe("model");
+    expect(updates.some((item) => item.update.sessionUpdate === "agent_message_chunk")).toBe(false);
+  });
+
+  it("surfaces ACP error details when restoring a session fails", async () => {
+    const { connection } = await connect({ args: ["--resume-only"] });
+    await expect(connection.restoreSession("locked-session", process.cwd())).rejects.toThrow(
+      /already owned by an active write handle/,
     );
   });
 
