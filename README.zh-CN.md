@@ -22,7 +22,7 @@ ACP 让 agent 可以在不同编辑器之间复用；AACPC 给这套协议一个
 
 - **默认只在本机**：服务只监听 `127.0.0.1`，所有请求都要启动 token；除非 agent 自己访问外部服务，否则数据不出本机。
 - **多 Agent**：同时配置多个 ACP agent，按会话切换。
-- **会话连续**：会话与事件落盘，断线重连后可 replay；支持 `session/load` 的 agent 可重新打开，支持 `session/list` 的
+- **会话连续**：会话与事件落盘，断线重连后可 replay；支持 `session/load` 或 `session/resume` 的 agent 可重新打开，支持 `session/list` 的
   agent 可以导入已有会话。
 - **完整 ACP 面**：权限、Elicitation、计划、模式、模型/配置项、终端、文件读写与进程清理都由客户端处理。
 - **前后端分离**：浏览器 UI（`@aacpc/web`）与 Fastify 服务端/CLI（`aacpc`）分属独立包，通过类型化 REST/WebSocket
@@ -34,7 +34,7 @@ ACP 让 agent 可以在不同编辑器之间复用；AACPC 给这套协议一个
 - 流式 Markdown、打字机效果、思考过程、工具调用、计划与终端输出。
 - 权限确认与结构化 Elicitation 直接显示在对话流中，不弹全屏对话框，不阻塞切换会话，刷新后也能恢复待处理请求。
 - ACP 认证：agent 要求登录时，AACPC 展示其 `authMethods`、转发 agent 的登录链接，并在登录完成后自动重试新建会话。
-- 导入 agent 已有会话（基于 ACP `session/list` 与 `session/load`）。
+- 导入 agent 已有会话（基于 ACP `session/list` 与 `session/load` / `session/resume`）。
 - 工作区：按目录聚合会话、收藏、归档、重命名、搜索与过滤。
 - 由 ACP `configOptions` 驱动的模型 / 推理强度 / 模式选择器。
 - 在设置中配置默认 agent、默认模型与默认权限策略。

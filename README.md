@@ -25,7 +25,7 @@ ACP makes agents portable across editors. AACPC gives that protocol a standalone
   your machine unless the agent itself calls an external service.
 - **Multi-agent** — keep several ACP agents configured side by side and switch per session.
 - **Session continuity** — sessions and events are stored on disk and replayed after a reconnect; agents that
-  support `session/load` can be reopened, and `session/list` can import existing agent sessions.
+  support `session/load` or `session/resume` can be reopened, and `session/list` can import existing agent sessions.
 - **Rich ACP surface** — permissions, elicitation, plans, modes, model/config options, terminals, file reads/writes,
   and process cleanup are handled by the client.
 - **Frontend/backend separation** — the browser UI (`@aacpc/web`) and the Fastify server/CLI (`aacpc`) are separate
@@ -39,7 +39,7 @@ ACP makes agents portable across editors. AACPC gives that protocol a standalone
   is never blocked by a modal dialog, and pending requests survive a page refresh.
 - ACP authentication: when an agent requires sign-in, AACPC shows its `authMethods`, relays the agent's sign-in
   URL, and retries session creation after login.
-- Import existing sessions from any agent that supports ACP `session/list` and `session/load`.
+- Import existing sessions from any agent that supports ACP `session/list` and `session/load` or `session/resume`.
 - Workspaces: group sessions by directory, favorite, archive, rename, search, and filter.
 - Model / reasoning-effort / mode selectors driven by ACP `configOptions`.
 - Default agent, default model, and default permission policy configured in Settings.

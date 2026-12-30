@@ -116,7 +116,7 @@
         </article>
         <article class="card">
           <h3 data-i18n="features.sessions.title">会话连续性</h3>
-          <p data-i18n-html="features.sessions.body">会话事件落盘并支持断线重放；支持 <code>session/list</code> 的 agent 可以导入已有会话，支持 <code>session/load</code> 的会话可恢复。</p>
+          <p data-i18n-html="features.sessions.body">会话事件落盘并支持断线重放；支持 <code>session/list</code> 的 agent 可以导入已有会话，支持 <code>session/load</code> 或 <code>session/resume</code> 的会话可恢复。</p>
         </article>
         <article class="card">
           <h3 data-i18n="features.inline.title">对话流内交互</h3>
@@ -252,7 +252,7 @@ cd packages/aacpc && npm start</code></pre>
         "features.acp.title": "完整的 ACP 能力",
         "features.acp.body": "权限请求、Elicitation、计划、模式、模型配置、终端、文件读写、会话加载与进程清理。",
         "features.sessions.title": "会话连续性",
-        "features.sessions.body": "会话事件落盘并支持断线重放；支持 <code>session/list</code> 的 agent 可以导入已有会话，支持 <code>session/load</code> 的会话可恢复。",
+        "features.sessions.body": "会话事件落盘并支持断线重放；支持 <code>session/list</code> 的 agent 可以导入已有会话，支持 <code>session/load</code> 或 <code>session/resume</code> 的会话可恢复。",
         "features.inline.title": "对话流内交互",
         "features.inline.body": "权限确认与结构化提问直接出现在对话流中，不阻塞切换会话，也能在刷新后恢复待处理请求。",
         "features.split.title": "前后端分离",
@@ -302,7 +302,7 @@ cd packages/aacpc && npm start</code></pre>
         "features.acp.title": "Full ACP surface",
         "features.acp.body": "Permissions, elicitation, plans, modes, model config, terminals, file reads/writes, session loading, and process cleanup.",
         "features.sessions.title": "Session continuity",
-        "features.sessions.body": "Events are persisted for replay after reconnect. Agents that support <code>session/list</code> can import existing sessions, and <code>session/load</code> restores them.",
+        "features.sessions.body": "Events are persisted for replay after reconnect. Agents that support <code>session/list</code> can import existing sessions, and <code>session/load</code> or <code>session/resume</code> restores them.",
         "features.inline.title": "Inline interaction",
         "features.inline.body": "Permission prompts and structured questions render directly in the conversation flow without blocking session switching, and pending requests survive a refresh.",
         "features.split.title": "Frontend/backend split",

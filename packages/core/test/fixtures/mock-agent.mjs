@@ -12,6 +12,7 @@ sessions.set("existing-session", {
 });
 let counter = 0;
 const wideConfig = process.argv.includes("--wide-config");
+const resumeOnly = process.argv.includes("--resume-only");
 const authBeforeSession = process.argv.includes("--auth");
 const authBeforePrompt = process.argv.includes("--auth-prompt");
 const authHoldMs = Number(process.env.MOCK_AUTH_HOLD_MS ?? 0);
@@ -153,10 +154,12 @@ const app = agent({ name: "mock-agent" })
   .onRequest(methods.agent.initialize, async () => ({
     protocolVersion: 1,
     agentCapabilities: {
-      loadSession: true,
+      loadSession: !resumeOnly,
       promptCapabilities: { image: false, audio: false, embeddedContext: false },
       mcpCapabilities: { http: false, sse: false },
-      sessionCapabilities: { list: {}, close: {} },
+      sessionCapabilities: resumeOnly
+        ? { list: {}, close: {}, resume: {} }
+        : { list: {}, close: {} },
     },
     authMethods,
   }))
@@ -196,6 +199,19 @@ const app = agent({ name: "mock-agent" })
       sessions.set(params.sessionId, existing);
     }
     await sendText(client, params.sessionId, "loaded-history", "loaded history from agent");
+    return { modes: DEFAULT_MODES, configOptions: configOptions() };
+  })
+  .onRequest(methods.agent.session.resume, async ({ params }) => {
+    if (params.sessionId === "locked-session") {
+      throw new RequestError(-32603, "Internal error", {
+        details: `session "${params.sessionId}" is already owned by an active write handle`,
+      });
+    }
+    let existing = sessions.get(params.sessionId);
+    if (!existing) {
+      existing = { sessionId: params.sessionId, cwd: params.cwd, title: params.sessionId, cancelled: false };
+      sessions.set(params.sessionId, existing);
+    }
     return { modes: DEFAULT_MODES, configOptions: configOptions() };
   })
   .onRequest(methods.agent.session.list, async ({ params }) => {

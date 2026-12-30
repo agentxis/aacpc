@@ -194,6 +194,44 @@ describe("AcpConnection", () => {
     );
   });
 
+  it("resumes sessions when the agent only supports session/resume", async () => {
+    const { connection, updates } = await connect({ args: ["--resume-only"] });
+    expect(connection.capabilities?.loadSession).toBeFalsy();
+    expect(connection.capabilities?.sessionCapabilities?.resume).toBeTruthy();
+    expect(connection.canRestoreSession).toBe(true);
+    expect(await connection.loadSession("existing-session", process.cwd())).toBeNull();
+
+    const resumed = await connection.restoreSession("existing-session", process.cwd());
+    expect(resumed).not.toBeNull();
+    expect(resumed?.configOptions?.[0]?.id).toBe("model");
+    expect(updates.some((item) => item.update.sessionUpdate === "agent_message_chunk")).toBe(false);
+  });
+
+  it("surfaces ACP error details when restoring a session fails", async () => {
+    const { connection } = await connect({ args: ["--resume-only"] });
+    await expect(connection.restoreSession("locked-session", process.cwd())).rejects.toThrow(
+      /already owned by an active write handle/,
+    );
+  });
+
+  it("suppresses replay updates during silent session load", async () => {
+    const { connection, updates } = await connect();
+    const loaded = await connection.loadSession("existing-session", process.cwd(), {
+      silent: true,
+    });
+    expect(loaded).not.toBeNull();
+    expect(updates).toEqual([]);
+  });
+
+  it("forwards silent to session/load from restoreSession", async () => {
+    const { connection, updates } = await connect();
+    const restored = await connection.restoreSession("existing-session", process.cwd(), {
+      silent: true,
+    });
+    expect(restored).not.toBeNull();
+    expect(updates).toEqual([]);
+  });
+
   it("sends session/cancel and keeps the connection alive", async () => {
     const { connection, updates } = await connect();
     const created = await connection.newSession(tempDir());

@@ -34,6 +34,7 @@ async function waitFor<T>(
 function createManager(options: {
   policy?: () => PermissionPolicy;
   defaultModel?: () => string | undefined;
+  fixtureArgs?: string[];
   events?: { method: string; data: unknown }[];
   args?: string[];
 } = {}) {
@@ -50,7 +51,7 @@ function createManager(options: {
   manager.saveConfig("mock", {
     type: "custom",
     command: process.execPath,
-    args: options.args ?? [fixture],
+    args: options.args ?? [fixture, ...(options.fixtureArgs ?? [])],
   });
   return { manager, events, cwd };
 }
@@ -298,6 +299,36 @@ describe("AgentManager", () => {
     expect(again.id).toBe("existing-session");
   });
 
+  it("imports and reopens existing sessions via session/resume", async () => {
+    const { manager, cwd } = createManager({ fixtureArgs: ["--resume-only"] });
+    const available = await manager.listAgentSessions("mock");
+    expect(available.map((item) => item.sessionId)).toContain("existing-session");
+
+    const imported = await manager.importSession({
+      agentName: "mock",
+      sessionId: "existing-session",
+      cwd,
+    });
+    expect(imported.id).toBe("existing-session");
+    // session/resume 不重放历史更新，导入后本地事件为空是预期行为。
+    expect((await manager.getEvents(imported.id)).events).toEqual([]);
+
+    await manager.close(imported.id);
+    const reopened = await manager.reopen(imported.id);
+    expect(reopened.status).toBe("OPEN");
+
+    const prompted = await manager.prompt({ sessionId: imported.id, text: "hi" });
+    expect(prompted.stopReason).toBe("end_turn");
+  });
+
+  it("surfaces ACP error details and drops the local record when import fails", async () => {
+    const { manager, cwd } = createManager({ fixtureArgs: ["--resume-only"] });
+    await expect(
+      manager.importSession({ agentName: "mock", sessionId: "locked-session", cwd }),
+    ).rejects.toThrow(/already owned by an active write handle/);
+    expect(await manager.getSession("locked-session")).toBeUndefined();
+  });
+
   it("supports scheduled prompt source, onStart, and a per-prompt permission policy", async () => {
     const { manager, cwd } = createManager();
     const session = await manager.newSession({ agentName: "mock", cwd });
@@ -377,6 +408,12 @@ describe("AgentManager", () => {
     expect(restored.status).toBe("OPEN");
     expect(restored.lastError).toBeUndefined();
     const recorded = (await second.getEvents(session.id)).events;
+    expect(
+      recorded.some(
+        (event) =>
+          event.kind === "agent_message" && event.text === "loaded history from agent",
+      ),
+    ).toBe(false);
     expect(
       recorded.some(
         (event) => event.kind === "agent_message" && event.text?.includes("after restart"),
