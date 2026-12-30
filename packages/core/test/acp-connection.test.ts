@@ -177,6 +177,13 @@ describe("AcpConnection", () => {
     expect(updates.some((item) => item.update.sessionUpdate === "agent_message_chunk")).toBe(false);
   });
 
+  it("surfaces ACP error details when restoring a session fails", async () => {
+    const { connection } = await connect({ args: ["--resume-only"] });
+    await expect(connection.restoreSession("locked-session", process.cwd())).rejects.toThrow(
+      /already owned by an active write handle/,
+    );
+  });
+
   it("sends session/cancel and keeps the connection alive", async () => {
     const { connection, updates } = await connect();
     const created = await connection.newSession(tempDir());

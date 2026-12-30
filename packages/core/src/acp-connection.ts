@@ -67,6 +67,30 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   });
 }
 
+function acpErrorDetail(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const data = (error as { data?: unknown }).data;
+  if (typeof data === "string") return data.trim() || undefined;
+  if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    for (const key of ["details", "detail", "message"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  return undefined;
+}
+
+/** 将 ACP 错误负载中的可读详情补进错误消息，避免只显示通用 Internal error。 */
+function withAcpErrorDetail(error: unknown): Error {
+  const base = error instanceof Error ? error : new Error(String(error));
+  const detail = acpErrorDetail(error);
+  if (detail && !base.message.includes(detail)) {
+    base.message = base.message + "：" + detail;
+  }
+  return base;
+}
+
 export class AcpConnection {
   private readonly terminals = new TerminalManager();
   private authMethods: AuthMethodInfo[] = [];
@@ -279,11 +303,15 @@ export class AcpConnection {
     modes?: LoadSessionResponse["modes"];
     configOptions?: LoadSessionResponse["configOptions"];
   } | null> {
-    if (this.capabilities?.loadSession) return this.loadSession(sessionId, cwd);
-    if (this.capabilities?.sessionCapabilities?.resume) {
-      return this.resumeSession(sessionId, cwd);
+    try {
+      if (this.capabilities?.loadSession) return await this.loadSession(sessionId, cwd);
+      if (this.capabilities?.sessionCapabilities?.resume) {
+        return await this.resumeSession(sessionId, cwd);
+      }
+      return null;
+    } catch (error) {
+      throw withAcpErrorDetail(error);
     }
-    return null;
   }
 
   async prompt(sessionId: string, text: string): Promise<PromptResponse> {

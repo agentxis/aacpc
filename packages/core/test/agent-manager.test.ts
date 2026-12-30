@@ -260,6 +260,14 @@ describe("AgentManager", () => {
     expect(prompted.stopReason).toBe("end_turn");
   });
 
+  it("surfaces ACP error details and drops the local record when import fails", async () => {
+    const { manager, cwd } = createManager({ fixtureArgs: ["--resume-only"] });
+    await expect(
+      manager.importSession({ agentName: "mock", sessionId: "locked-session", cwd }),
+    ).rejects.toThrow(/already owned by an active write handle/);
+    expect(await manager.getSession("locked-session")).toBeUndefined();
+  });
+
   it("supports scheduled prompt source, onStart, and a per-prompt permission policy", async () => {
     const { manager, cwd } = createManager();
     const session = await manager.newSession({ agentName: "mock", cwd });

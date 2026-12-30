@@ -1,6 +1,6 @@
 import { Readable, Writable } from "node:stream";
 import { join } from "node:path";
-import { agent, methods, ndJsonStream } from "@agentclientprotocol/sdk";
+import { agent, methods, ndJsonStream, RequestError } from "@agentclientprotocol/sdk";
 
 const sessions = new Map();
 sessions.set("existing-session", {
@@ -170,6 +170,11 @@ const app = agent({ name: "mock-agent" })
     return { modes: DEFAULT_MODES, configOptions: configOptions() };
   })
   .onRequest(methods.agent.session.resume, async ({ params }) => {
+    if (params.sessionId === "locked-session") {
+      throw new RequestError(-32603, "Internal error", {
+        details: `session "${params.sessionId}" is already owned by an active write handle`,
+      });
+    }
     let existing = sessions.get(params.sessionId);
     if (!existing) {
       existing = { sessionId: params.sessionId, cwd: params.cwd, title: params.sessionId, cancelled: false };

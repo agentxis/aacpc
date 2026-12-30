@@ -23,6 +23,8 @@ AACPC 中的会话操作只改变本地状态，**都不会删除 agent 自己�
 通过 `session/list` 读取 agent 侧会话，再通过 `session/load` 或 `session/resume` 恢复：agent 支持 `session/load` 时优先使用（会回放历史更新），仅声明 `sessionCapabilities.resume` 时使用 `session/resume`。导入后会话的 ID 就是 ACP sessionId；
 如果本地已存在同一会话则直接复用。该功能要求 agent 声明 `sessionCapabilities.list`，并支持 `session/load` 或 `session/resume`。`session/resume` 不重放历史更新，导入后的本地时间线在产生新消息前为空。
 
+导入正在被原 agent 或其他进程使用的会话会失败（例如 dsh 的 `session "..." is already owned by an active write handle`）；错误消息会保留 agent 返回的详情，此时需先在原 agent 中关闭该会话，或改选其他未打开的会话。
+
 ## 界面说明
 
 - 会话标题栏菜单中的「会话操作说明」会解释三种操作。
