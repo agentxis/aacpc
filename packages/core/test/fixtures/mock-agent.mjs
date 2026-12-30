@@ -13,6 +13,20 @@ sessions.set("existing-session", {
 let counter = 0;
 const wideConfig = process.argv.includes("--wide-config");
 const resumeOnly = process.argv.includes("--resume-only");
+const authBeforeSession = process.argv.includes("--auth");
+const authBeforePrompt = process.argv.includes("--auth-prompt");
+const authHoldMs = Number(process.env.MOCK_AUTH_HOLD_MS ?? 0);
+const authMethods =
+  authBeforeSession || authBeforePrompt
+    ? [
+        {
+          id: "mock-login",
+          name: "Mock Login",
+          description: "Mock browser login",
+        },
+      ]
+    : [];
+let authenticated = authMethods.length === 0;
 
 const DEFAULT_MODES = {
   currentModeId: "default",
@@ -147,10 +161,28 @@ const app = agent({ name: "mock-agent" })
         ? { list: {}, close: {}, resume: {} }
         : { list: {}, close: {} },
     },
-    authMethods: [],
+    authMethods,
   }))
-  .onRequest(methods.agent.authenticate, async () => ({}))
+  .onRequest(methods.agent.authenticate, async ({ params, client }) => {
+    if (authMethods.length > 0) {
+      if (params.methodId !== "mock-login") {
+        throw RequestError.invalidParams({ methodId: params.methodId });
+      }
+      await client.notify("_codebuddy.ai/authUrl", {
+        authUrl: "https://example.com/mock-login?provider=mock",
+        provider: "mock",
+      });
+      if (Number.isFinite(authHoldMs) && authHoldMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, authHoldMs));
+      }
+      authenticated = true;
+    }
+    return {};
+  })
   .onRequest(methods.agent.session.new, async ({ params }) => {
+    if (authBeforeSession && !authenticated) {
+      throw RequestError.authRequired({ category: "auth" });
+    }
     counter += 1;
     const sessionId = "mock-session-" + counter;
     const cwd = params.cwd || process.cwd();
@@ -200,6 +232,9 @@ const app = agent({ name: "mock-agent" })
     return { sessions: params.cursor ? [] : all, nextCursor: null };
   })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+    if (authBeforePrompt && !authenticated) {
+      throw RequestError.authRequired({ category: "auth" });
+    }
     const text = textOfPrompt(params);
     const session = sessions.get(params.sessionId) ?? {
       sessionId: params.sessionId,

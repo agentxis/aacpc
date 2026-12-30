@@ -10,7 +10,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 
-import { AcpConnection } from "./acp-connection.js";
+import { AcpConnection, isAuthRequiredError } from "./acp-connection.js";
 import { AgentConfigStore } from "./agents-store.js";
 import { SessionStore } from "./sessions-store.js";
 import { WorkspaceStore } from "./workspace-store.js";
@@ -28,6 +28,7 @@ import type {
   AgentServerConfig,
   AgentStartResult,
   AgentStats,
+  AuthMethodInfo,
   ElicitationRequest,
   ImportSessionInput,
   NewSessionInput,
@@ -44,6 +45,20 @@ import type {
 
 const PERMISSION_TIMEOUT_MS = 5 * 60_000;
 const ELICITATION_TIMEOUT_MS = 5 * 60_000;
+
+/** ACP agent 要求先完成认证才能继续时会抛出该错误。 */
+export class AgentAuthRequiredError extends Error {
+  readonly code = "auth_required";
+
+  constructor(
+    readonly agentName: string,
+    readonly methods: AuthMethodInfo[],
+    message = "Authentication required",
+  ) {
+    super(message);
+    this.name = "AgentAuthRequiredError";
+  }
+}
 
 function expandHome(input: string): string {
   if (input === "~") return homedir();
@@ -161,7 +176,23 @@ export class AgentManager {
 
   async authenticate(name: string, methodId: string): Promise<{ name: string; authMethods: string[] }> {
     const connection = await this.connect(name);
-    await connection.authenticate(methodId);
+    try {
+      await connection.authenticate(methodId);
+    } catch (error) {
+      if (isAuthRequiredError(error)) {
+        this.options.emit("agent.auth", {
+          agent: name,
+          methods: connection.authInfo.methods,
+          required: true,
+        });
+      }
+      throw error;
+    }
+    this.options.emit("agent.auth", {
+      agent: name,
+      methods: connection.authInfo.methods,
+      required: false,
+    });
     return { name, authMethods: connection.authInfo.methods.map((method) => method.id) };
   }
 
@@ -215,6 +246,15 @@ export class AgentManager {
       },
       onPermission: (request) => this.requestPermission(request),
       onElicitation: (request) => this.requestElicitation(request),
+      onAuthUrl: (info) => {
+        this.options.emit("agent.auth", {
+          agent: name,
+          methods: this.connections.get(name)?.authInfo.methods ?? [],
+          authUrl: info.authUrl,
+          provider: info.provider,
+          required: true,
+        });
+      },
       onStderr: (line) => this.options.log?.("debug", "[" + name + "] " + line),
       onExit: (code, signal) => {
         if (this.connections.get(name) === connection) {
@@ -383,7 +423,21 @@ export class AgentManager {
   async newSession(input: NewSessionInput): Promise<SessionRecord> {
     const cwd = this.normalizeCwd(input.cwd);
     const connection = await this.connect(input.agentName);
-    const created = await connection.newSession(cwd);
+    let created: Awaited<ReturnType<AcpConnection["newSession"]>>;
+    try {
+      created = await connection.newSession(cwd);
+    } catch (error) {
+      if (isAuthRequiredError(error)) {
+        const methods = connection.authInfo.methods;
+        this.options.emit("agent.auth", {
+          agent: input.agentName,
+          methods,
+          required: true,
+        });
+        throw new AgentAuthRequiredError(input.agentName, methods);
+      }
+      throw error;
+    }
     const sessionId = created.sessionId;
     const config = this.agentsStore.get(input.agentName);
     let configOptions = created.configOptions ?? undefined;
@@ -477,6 +531,13 @@ export class AgentManager {
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        if (isAuthRequiredError(error)) {
+          this.options.emit("session.auth", {
+            sessionId: session.id,
+            methods: connection.authInfo.methods,
+            required: true,
+          });
+        }
         await this.updateChain;
         const failed = await this.sessions.appendEvent(session.id, { kind: "error", text: message });
         if (failed) {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { AgentManager } from "../src/agent-manager";
+import { AgentAuthRequiredError, AgentManager } from "../src/agent-manager";
 import type { PermissionPolicy } from "../src/types";
 
 const fixture = fileURLToPath(new URL("./fixtures/mock-agent.mjs", import.meta.url));
@@ -36,6 +36,7 @@ function createManager(options: {
   defaultModel?: () => string | undefined;
   fixtureArgs?: string[];
   events?: { method: string; data: unknown }[];
+  args?: string[];
 } = {}) {
   const events = options.events ?? [];
   const dataDir = tempDir("aacpc-data-");
@@ -50,7 +51,7 @@ function createManager(options: {
   manager.saveConfig("mock", {
     type: "custom",
     command: process.execPath,
-    args: [fixture, ...(options.fixtureArgs ?? [])],
+    args: options.args ?? [fixture, ...(options.fixtureArgs ?? [])],
   });
   return { manager, events, cwd };
 }
@@ -95,6 +96,66 @@ describe("AgentManager", () => {
       "reasoning_effort",
       "context_window",
     ]);
+  });
+
+  it("surfaces agent auth requirements, auth URLs and recovery after login", async () => {
+    const { manager, events, cwd } = createManager({ args: [fixture, "--auth"] });
+    let failed: unknown;
+    try {
+      await manager.newSession({ agentName: "mock", cwd });
+    } catch (error) {
+      failed = error;
+    }
+    expect(failed).toBeInstanceOf(AgentAuthRequiredError);
+    expect((failed as AgentAuthRequiredError).agentName).toBe("mock");
+    expect((failed as AgentAuthRequiredError).methods.map((method) => method.id)).toEqual([
+      "mock-login",
+    ]);
+    expect(
+      events.some(
+        (event) =>
+          event.method === "agent.auth" &&
+          (event.data as { required?: boolean }).required === true,
+      ),
+    ).toBe(true);
+
+    await manager.authenticate("mock", "mock-login");
+    expect(
+      events.some(
+        (event) =>
+          event.method === "agent.auth" &&
+          (event.data as { authUrl?: string; provider?: string }).authUrl ===
+            "https://example.com/mock-login?provider=mock" &&
+          (event.data as { provider?: string }).provider === "mock",
+      ),
+    ).toBe(true);
+    expect(
+      events.some(
+        (event) =>
+          event.method === "agent.auth" &&
+          (event.data as { required?: boolean }).required === false,
+      ),
+    ).toBe(true);
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    expect(session.id).toBeTruthy();
+  });
+
+  it("emits session auth events when a prompt requires authentication", async () => {
+    const { manager, events, cwd } = createManager({ args: [fixture, "--auth-prompt"] });
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    const failed = await manager.prompt({ sessionId: session.id, text: "hi" });
+    expect(failed.status).toBe("ERROR");
+    expect(
+      events.some(
+        (event) =>
+          event.method === "session.auth" &&
+          (event.data as { sessionId?: string }).sessionId === session.id &&
+          (event.data as { methods?: { id: string }[] }).methods?.[0]?.id === "mock-login",
+      ),
+    ).toBe(true);
+    await manager.authenticate("mock", "mock-login");
+    const retried = await manager.prompt({ sessionId: session.id, text: "hi again" });
+    expect(retried.status).toBe("OPEN");
   });
 
   it("applies configOptions returned when setModel switches model", async () => {

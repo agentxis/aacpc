@@ -302,6 +302,19 @@ export type ServerEvent =
       seq: number;
       at: string;
       methods: AuthMethodView[];
+      authUrl?: string;
+      provider?: string;
+      required?: boolean;
+    }
+  | {
+      type: "agent.auth";
+      agentId: string;
+      seq: number;
+      at: string;
+      methods: AuthMethodView[];
+      authUrl?: string;
+      provider?: string;
+      required?: boolean;
     }
   | {
       type: "session.error";
@@ -401,6 +414,14 @@ export interface TestAgentResult {
   protocolVersion?: number;
   authMethods?: AuthMethodView[];
   error?: string;
+}
+
+/** `POST /api/sessions` 因 agent 需要认证而失败时的响应体。 */
+export interface AuthRequiredResponse {
+  code: "auth_required";
+  message: string;
+  agentId: string;
+  authMethods: AuthMethodView[];
 }
 
 export type AuthMethodLike = Pick<AuthMethod, "id" | "name" | "description">;

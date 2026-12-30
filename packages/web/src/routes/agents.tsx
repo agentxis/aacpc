@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Bot, Plus, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -32,8 +32,10 @@ import { Input } from "@aacpc/components/ui/input";
 import { ScrollArea } from "@aacpc/components/ui/scroll-area";
 import { Spinner } from "@aacpc/components/ui/spinner";
 
-import type { RegistryAgentView } from "@aacpc/protocol";
-import { api } from "@/lib/api";
+import type { AuthMethodView, RegistryAgentView } from "@aacpc/protocol";
+import { api, authRequiredFromError } from "@/lib/api";
+import { onServerEvent } from "@/lib/ws";
+import { AgentAuthPanel } from "@/components/agent-auth-panel";
 
 export function AgentsPage() {
   const { t } = useI18n();
@@ -47,6 +49,11 @@ export function AgentsPage() {
   const [editing, setEditing] = useState<AgentFormValue | null>(null);
   const [deleting, setDeleting] = useState<AgentCardData | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [agentAuth, setAgentAuth] = useState<{
+    agentId: string;
+    methods: AuthMethodView[];
+    authUrl?: string;
+  } | null>(null);
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
@@ -92,8 +99,42 @@ export function AgentsPage() {
       void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } });
     },
+    onError: (error: unknown) => {
+      const auth = authRequiredFromError(error);
+      if (auth) {
+        setAgentAuth({ agentId: auth.agentId, methods: auth.methods });
+        return;
+      }
+      toast.error(error instanceof Error ? error.message : String(error));
+    },
+  });
+
+  const authenticateAgent = useMutation({
+    mutationFn: (input: { agentId: string; methodId: string }) =>
+      api.authenticateAgent(input.agentId, input.methodId),
+    onSuccess: (_result, input) => {
+      toast.success(t("chat.toastAuthenticated"));
+      setAgentAuth(null);
+      createSession.mutate(input.agentId);
+    },
     onError: (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
   });
+
+  const authAgentId = agentAuth?.agentId;
+  useEffect(() => {
+    if (!authAgentId) return;
+    return onServerEvent((event) => {
+      if (event.type !== "agent.auth" || event.agentId !== authAgentId) return;
+      setAgentAuth((current) => {
+        if (!current || current.agentId !== authAgentId) return current;
+        return {
+          ...current,
+          methods: event.methods.length > 0 ? event.methods : current.methods,
+          authUrl: event.authUrl ?? current.authUrl,
+        };
+      });
+    });
+  }, [authAgentId]);
 
   const addRegistry = useMutation({
     mutationFn: (item: RegistryAgentView) =>
@@ -185,6 +226,16 @@ export function AgentsPage() {
       </div>
 
       <div className="order-3 flex flex-col gap-4">
+      {agentAuth ? (
+        <AgentAuthPanel
+          methods={agentAuth.methods}
+          authUrl={agentAuth.authUrl}
+          pending={authenticateAgent.isPending}
+          onAuthenticate={(methodId) =>
+            authenticateAgent.mutate({ agentId: agentAuth.agentId, methodId })
+          }
+        />
+      ) : null}
       {bootstrap.isLoading ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner /> {t("agents.loading")}

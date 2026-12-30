@@ -8,7 +8,7 @@ ACP v2 仍是 Preview，本版不实现。
 | 方法 | 方向 | AACPC |
 |---|---|---|
 | `initialize` | C→A | 声明 fs/terminal/plan/session.notices/elicitation 能力，记录 agentCapabilities/authMethods |
-| `authenticate` | C→A | 认证卡片，按 methodId 调用 |
+| `authenticate` | C→A | Agent 级/会话级认证卡片，按 methodId 调用；同时转发 agent 的 authUrl 通知 |
 | `session/new` | C→A | cwd + mcpServers: [] |
 | `session/load` | C→A | 恢复 CLOSED 会话或导入 agent 已有会话，更新 configOptions/modes；agent 支持时优先使用 |
 | `session/resume` | C→A | 仅当 agent 声明 `sessionCapabilities.resume` 且不支持 `session/load` 时恢复/导入已有会话（不重放历史更新） |
@@ -48,6 +48,16 @@ clientCapabilities: {
 - 表单 Elicitation 支持字符串 / 数字 / 布尔 / 枚举字段；枚举支持 `enum` + `enumNames` 与 ACP 规范中的
   `oneOf: [{ const, title }]`；`type: "array"` + `items.anyOf` / `items.oneOf` / `items.enum` 渲染为多选复选框组并以
   `string[]` 提交。必填字段未填写（多选为空数组也视为缺少）时不会提交，可选的空数组不会出现在提交内容中。
+
+## ACP 认证
+
+- `initialize` 返回的 `authMethods` 保存在连接上；agent 未登录导致 `session/new` 返回认证要求（`-32000` /
+  `data.category=auth`）时，服务端返回 `401` 与 `code: "auth_required"`、`agentId`、`authMethods`，并广播
+  `agent.auth` 事件。
+- Web 的新建会话页、Agent 页与会话页按认证方式渲染按钮；点击后调用 ACP `authenticate`。认证期间 agent 发送的
+  登录链接（任意通知参数里的 `authUrl` 或 `url`，以及可选 `provider`）会通过 `agent.auth` 事件推送到前端展示。
+- 新建会话认证成功后前端自动重试创建会话；会话内 prompt 遇到认证要求时发出 `session.auth` 事件，认证成功后服务端
+  发送空 `methods` 的 `session.auth` 清除认证卡片。
 
 ## 导入已有会话
 

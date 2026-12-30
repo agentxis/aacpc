@@ -4,6 +4,7 @@ import type {
   AgentStatsView,
   AgentView,
   AppConfig,
+  AuthMethodView,
   BootstrapResponse,
   CreateScheduleRequest,
   ImportSessionRequest,
@@ -23,6 +24,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly body?: unknown,
   ) {
     super(message);
   }
@@ -39,17 +41,49 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   const response = await fetch(path, { ...init, headers });
+  const text = await response.text();
+  let body: unknown;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = text;
+    }
+  }
   if (!response.ok) {
     let message = translate("common.requestFailed", { status: response.status });
-    try {
-      const body = (await response.json()) as { message?: string };
-      if (body.message) message = body.message;
-    } catch {
-      // ignore
+    if (body && typeof body === "object" && "message" in body) {
+      const value = (body as { message?: unknown }).message;
+      if (typeof value === "string" && value) message = value;
     }
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, body);
   }
-  return (await response.json()) as T;
+  return body as T;
+}
+
+/** 从 API 错误中提取 `auth_required` 认证方式；不是认证要求时返回 null。 */
+export function authRequiredFromError(
+  error: unknown,
+): { agentId: string; methods: AuthMethodView[] } | null {
+  if (!(error instanceof ApiError) || error.status !== 401) return null;
+  const body = error.body;
+  if (!body || typeof body !== "object") return null;
+  const record = body as { code?: unknown; agentId?: unknown; authMethods?: unknown };
+  if (record.code !== "auth_required" || !Array.isArray(record.authMethods)) return null;
+  const methods = record.authMethods.filter(
+    (item): item is AuthMethodView =>
+      Boolean(
+        item &&
+          typeof item === "object" &&
+          typeof (item as { id?: unknown }).id === "string" &&
+          typeof (item as { name?: unknown }).name === "string",
+      ),
+  );
+  if (methods.length === 0) return null;
+  return {
+    agentId: typeof record.agentId === "string" ? record.agentId : "",
+    methods,
+  };
 }
 
 export const api = {
@@ -73,9 +107,15 @@ export const api = {
       path?: string;
       error?: string;
       authMethods?: string[];
+      authMethodDetails?: AuthMethodView[];
       authUrl?: string | null;
       running?: boolean;
     }>(`/api/agents/${id}/test`),
+  authenticateAgent: (id: string, methodId: string) =>
+    request<{ name?: string; authMethods?: string[] }>(`/api/agents/${id}/authenticate`, {
+      method: "POST",
+      body: JSON.stringify({ methodId }),
+    }),
   sessions: () => request<SessionMeta[]>("/api/sessions"),
   stats: () => request<AgentStatsView[]>("/api/stats"),
   workspaces: () => request<WorkspaceSummary[]>("/api/workspaces"),

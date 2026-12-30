@@ -14,7 +14,6 @@ import {
   PinOff,
   Plus,
   RotateCcw,
-  ShieldCheck,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -62,9 +61,13 @@ import {
 import { Skeleton } from "@aacpc/components/ui/skeleton";
 import { Spinner } from "@aacpc/components/ui/spinner";
 
-import { api } from "@/lib/api";
+import type { AuthMethodView } from "@aacpc/protocol";
+
+import { api, authRequiredFromError } from "@/lib/api";
 import { basename } from "@/lib/format";
 import { useSessionStream } from "@/lib/use-session-stream";
+import { onServerEvent } from "@/lib/ws";
+import { AgentAuthPanel } from "@/components/agent-auth-panel";
 import { SessionImportDialog } from "@/components/session-import-dialog";
 
 export function ChatPage() {
@@ -84,6 +87,11 @@ function NewSessionView() {
   const [title, setTitle] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [authState, setAuthState] = useState<{
+    agentId: string;
+    methods: AuthMethodView[];
+    authUrl?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (search.cwd) setCwd(search.cwd);
@@ -112,9 +120,48 @@ function NewSessionView() {
       navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } });
     },
     onError: (error: unknown) => {
+      const auth = authRequiredFromError(error);
+      if (auth) {
+        setAuthState({
+          agentId: auth.agentId || selectedId,
+          methods: auth.methods,
+        });
+        return;
+      }
       toast.error(error instanceof Error ? error.message : String(error));
     },
   });
+
+  const authenticate = useMutation({
+    mutationFn: (input: { agentId: string; methodId: string }) =>
+      api.authenticateAgent(input.agentId, input.methodId),
+    onSuccess: () => {
+      toast.success(t("chat.toastAuthenticated"));
+      setAuthState(null);
+      create.mutate();
+    },
+    onError: (error: unknown) => toast.error(error instanceof Error ? error.message : String(error)),
+  });
+
+  const authAgentId = authState?.agentId;
+  useEffect(() => {
+    if (!authAgentId) return;
+    return onServerEvent((event) => {
+      if (event.type !== "agent.auth" || event.agentId !== authAgentId) return;
+      setAuthState((current) => {
+        if (!current || current.agentId !== authAgentId) return current;
+        return {
+          ...current,
+          methods: event.methods.length > 0 ? event.methods : current.methods,
+          authUrl: event.authUrl ?? current.authUrl,
+        };
+      });
+    });
+  }, [authAgentId]);
+
+  useEffect(() => {
+    setAuthState(null);
+  }, [selectedId]);
 
   if (bootstrap.isLoading) {
     return (
@@ -210,6 +257,16 @@ function NewSessionView() {
               </>
             )}
           </Button>
+          {authState ? (
+            <AgentAuthPanel
+              methods={authState.methods}
+              authUrl={authState.authUrl}
+              pending={authenticate.isPending}
+              onAuthenticate={(methodId) =>
+                authenticate.mutate({ agentId: authState.agentId, methodId })
+              }
+            />
+          ) : null}
           <Button variant="outline" onClick={() => setImportOpen(true)}>
             {t("chat.importExisting")}
           </Button>
@@ -250,6 +307,17 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const bootstrap = useQuery({ queryKey: ["bootstrap"], queryFn: api.bootstrap });
   const meta = stream.meta ?? sessionQuery.data?.session;
   const agent = bootstrap.data?.agents.find((item) => item.id === meta?.agentId);
+  const [sessionAuthUrl, setSessionAuthUrl] = useState<string | undefined>(undefined);
+
+  const sessionAgentId = meta?.agentId;
+  useEffect(() => {
+    if (!sessionAgentId) return;
+    return onServerEvent((event) => {
+      if (event.type === "agent.auth" && event.agentId === sessionAgentId && event.authUrl) {
+        setSessionAuthUrl(event.authUrl);
+      }
+    });
+  }, [sessionAgentId]);
 
   const prompt = useMutation({
     mutationFn: (value: string) => api.prompt(sessionId, value),
@@ -279,6 +347,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const authenticate = useMutation({
     mutationFn: (methodId: string) => api.authenticate(sessionId, methodId),
     onSuccess: () => {
+      setSessionAuthUrl(undefined);
       void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
       toast.success(t("chat.toastAuthenticated"));
     },
@@ -484,27 +553,13 @@ function SessionView({ sessionId }: { sessionId: string }) {
 
       {stream.authMethods.length > 0 ? (
         <div className="px-4 pt-3">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <ShieldCheck data-icon="inline-start" />
-                {t("common.authRequired")}
-              </CardTitle>
-              <CardDescription>{t("chat.authDescription")}</CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-wrap gap-2">
-              {stream.authMethods.map((method) => (
-                <Button
-                  key={method.id}
-                  size="sm"
-                  onClick={() => authenticate.mutate(method.id)}
-                  isDisabled={authenticate.isPending}
-                >
-                  {method.name}
-                </Button>
-              ))}
-            </CardContent>
-          </Card>
+          <AgentAuthPanel
+            methods={stream.authMethods}
+            authUrl={sessionAuthUrl}
+            description={t("chat.sessionAuthDescription")}
+            pending={authenticate.isPending}
+            onAuthenticate={(methodId) => authenticate.mutate(methodId)}
+          />
         </div>
       ) : null}
 

@@ -97,6 +97,32 @@ test("agent 与工具配合的工作流：内联权限确认并在对话流中�
   await expect(page.getByText("完成").first()).toBeVisible();
 });
 
+test("新建会话遇到认证要求时展示登录链接，并在认证后自动重试", async ({ page }) => {
+  await api("/api/agents", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "authmock",
+      command: process.execPath,
+      args: [mockAgent, "--auth"],
+      env: { MOCK_AUTH_HOLD_MS: "1200" },
+    }),
+  });
+  await page.goto(url);
+  await page.locator('[data-slot="select-trigger"]').first().click();
+  await page.getByRole("option", { name: "authmock" }).click();
+  await page.getByRole("button", { name: /创建会话/ }).click();
+  const panel = page.getByTestId("agent-auth-panel");
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Mock Login" }).click();
+  const link = panel.getByRole("link", { name: /打开登录页面/ });
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://example.com/mock-login?provider=mock",
+  );
+  await expect(page).toHaveURL(/\/sessions\//);
+});
+
 test("Elicitation 选择在对话流中完成，且不阻塞切换会话", async ({ page }) => {
   await page.goto(url);
   await page.getByRole("button", { name: /创建会话/ }).click();
