@@ -18,6 +18,10 @@ AACPC 中的会话操作只改变本地状态，**都不会删除 agent 自己�
 - 归档在关闭基础上增加 `archivedAt`；取消归档会清除 `archivedAt` 并尝试重新打开（不支持 `session/load` 或 `session/resume` 时保持关闭并记录错误）。
 - 删除会先取消运行中的 prompt，并尽力调用 ACP `session/close`，再从本地存储删除。
 
+## 默认会话标题
+
+新建会话未指定标题时，创建后先显示 `agent 名称 · 创建时间` 作为占位标题；发送第一条用户消息后，标题自动更新为该消息生成的摘要（压缩连续空白与换行，超过 80 个字符截断并以 `…` 结尾）。后续消息不会修改标题；显式指定的标题、用户重命名、导入会话与定时任务会话的名称也不会被覆盖。
+
 ## 导入 agent 已有会话
 
 通过 `session/list` 读取 agent 侧会话，再通过 `session/load` 或 `session/resume` 恢复：agent 支持 `session/load` 时优先使用（会回放历史更新），仅声明 `sessionCapabilities.resume` 时使用 `session/resume`。导入后会话的 ID 就是 ACP sessionId；
