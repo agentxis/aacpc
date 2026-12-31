@@ -45,6 +45,27 @@ import type {
 
 const PERMISSION_TIMEOUT_MS = 5 * 60_000;
 const ELICITATION_TIMEOUT_MS = 5 * 60_000;
+const MAX_AUTO_SESSION_NAME_LENGTH = 80;
+
+/** 未指定标题的新会话在首条消息前使用的自动占位名称。 */
+function formatAutoSessionName(agentName: string, createdAt: Date): string {
+  return agentName + " · " + createdAt.toLocaleString("zh-CN");
+}
+
+/** 判断会话名称是否仍是创建时的自动占位名称，避免覆盖用户显式指定或重命名的标题。 */
+function isAutoSessionName(session: SessionRecord): boolean {
+  const created = new Date(session.createdAt);
+  if (Number.isNaN(created.getTime())) return false;
+  return session.name === formatAutoSessionName(session.agentName, created);
+}
+
+/** 由首条用户消息生成会话标题：压缩空白并截断到固定字符数。 */
+function sessionNameFromPrompt(text: string): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(normalized);
+  if (chars.length <= MAX_AUTO_SESSION_NAME_LENGTH) return normalized;
+  return chars.slice(0, MAX_AUTO_SESSION_NAME_LENGTH - 1).join("") + "…";
+}
 
 /** ACP agent 要求先完成认证才能继续时会抛出该错误。 */
 export class AgentAuthRequiredError extends Error {
@@ -450,10 +471,11 @@ export class AgentManager {
       if (updatedOptions !== undefined) configOptions = updatedOptions;
     }
 
-    const now = new Date().toISOString();
+    const createdAtDate = new Date();
+    const now = createdAtDate.toISOString();
     const session: SessionRecord = {
       id: sessionId,
-      name: input.name?.trim() || input.agentName + " · " + new Date().toLocaleString("zh-CN"),
+      name: input.name?.trim() || formatAutoSessionName(input.agentName, createdAtDate),
       agentName: input.agentName,
       cwd,
       status: "OPEN",
@@ -496,6 +518,10 @@ export class AgentManager {
       this.permissionOverrides.set(session.id, params.permissionPolicy);
     }
     if (params.unattended) this.unattendedSessions.add(session.id);
+    const autoName =
+      session.eventCount === 0 && isAutoSessionName(session)
+        ? sessionNameFromPrompt(text)
+        : undefined;
 
     try {
       await this.updateChain;
@@ -511,7 +537,11 @@ export class AgentManager {
       if (userEvent) {
         this.options.emit("session.update", { sessionId: session.id, event: userEvent });
       }
-      await this.updateStatus(session.id, { status: "RUNNING", lastError: undefined });
+      await this.updateStatus(session.id, {
+        status: "RUNNING",
+        lastError: undefined,
+        ...(autoName ? { name: autoName } : {}),
+      });
 
       try {
         if (params.onStart) await params.onStart();

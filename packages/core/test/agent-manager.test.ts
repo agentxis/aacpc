@@ -67,10 +67,12 @@ describe("AgentManager", () => {
     const { manager, events, cwd } = createManager({ defaultModel: () => "global-model" });
     const session = await manager.newSession({ agentName: "mock", cwd });
     expect(session.status).toBe("OPEN");
+    expect(session.name.startsWith("mock · ")).toBe(true);
     expect(session.model).toBe("global-model");
     expect(session.cwd).toBe(cwd);
 
     const result = await manager.prompt({ sessionId: session.id, text: "hi" });
+    expect(result.name).toBe("hi");
     expect(result.stopReason).toBe("end_turn");
     const { events: recorded } = await manager.getEvents(session.id);
     expect(recorded.some((event) => event.kind === "user")).toBe(true);
@@ -78,6 +80,54 @@ describe("AgentManager", () => {
     expect(recorded.some((event) => event.kind === "done")).toBe(true);
     expect(events.some((item) => item.method === "session.update")).toBe(true);
     expect(await manager.stats()).toEqual([{ agentName: "mock", sessions: 1, running: 0 }]);
+  });
+
+  it("names an untitled session from its first prompt and keeps it afterwards", async () => {
+    const { manager, events, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    const first = await manager.prompt({ sessionId: session.id, text: "修复登录页面的问题" });
+    expect(first.name).toBe("修复登录页面的问题");
+    expect(
+      events.some(
+        (event) =>
+          event.method === "session.status" &&
+          (event.data as { session?: { name?: string } }).session?.name ===
+            "修复登录页面的问题",
+      ),
+    ).toBe(true);
+
+    const second = await manager.prompt({ sessionId: session.id, text: "顺便补充测试" });
+    expect(second.name).toBe("修复登录页面的问题");
+    expect((await manager.getSession(session.id))?.name).toBe("修复登录页面的问题");
+  });
+
+  it("normalizes and truncates long first prompts for the session title", async () => {
+    const { manager, cwd } = createManager();
+    const session = await manager.newSession({ agentName: "mock", cwd });
+    const text = "  第一行\n\n第二行  " + "长".repeat(100);
+    const result = await manager.prompt({ sessionId: session.id, text });
+    expect(Array.from(result.name)).toHaveLength(80);
+    expect(result.name.startsWith("第一行 第二行 长")).toBe(true);
+    expect(result.name.endsWith("…")).toBe(true);
+    expect(result.name).not.toContain("\n");
+  });
+
+  it("keeps explicit titles and renames instead of using the first prompt", async () => {
+    const { manager, cwd } = createManager();
+    const titled = await manager.newSession({
+      agentName: "mock",
+      cwd,
+      name: "自定义标题",
+    });
+    expect((await manager.prompt({ sessionId: titled.id, text: "第一条消息" })).name).toBe(
+      "自定义标题",
+    );
+
+    const renamed = await manager.newSession({ agentName: "mock", cwd });
+    await manager.renameSession(renamed.id, "先改名再发消息");
+    expect((await manager.prompt({ sessionId: renamed.id, text: "第一条消息" })).name).toBe(
+      "先改名再发消息",
+    );
   });
 
   it("applies configOptions returned by session/set_config_option", async () => {
@@ -319,6 +369,7 @@ describe("AgentManager", () => {
 
     const prompted = await manager.prompt({ sessionId: imported.id, text: "hi" });
     expect(prompted.stopReason).toBe("end_turn");
+    expect(prompted.name).toBe("mock · 导入会话");
   });
 
   it("surfaces ACP error details and drops the local record when import fails", async () => {
