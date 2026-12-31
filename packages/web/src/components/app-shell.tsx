@@ -26,6 +26,7 @@ import {
   Trash2,
   Wifi,
   WifiOff,
+  X,
   XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -159,7 +160,7 @@ export function AppShell() {
     (bootstrap.data?.agents ?? []).map((agent) => [agent.id, agent.name]),
   );
 
-  const sidebar = (
+  const renderSidebar = (onClose?: () => void) => (
     <SidebarContent
       pathname={pathname}
       sessions={sessions.data ?? []}
@@ -168,12 +169,13 @@ export function AppShell() {
       loading={sessions.isLoading || workspaces.isLoading}
       wsStatus={wsStatus}
       onNavigate={() => setMobileOpen(false)}
+      onClose={onClose}
     />
   );
 
   return (
     <div className="flex h-dvh overflow-hidden bg-background text-foreground">
-      <aside className="hidden w-72 shrink-0 border-r md:flex">{sidebar}</aside>
+      <aside className="hidden w-72 shrink-0 border-r md:flex">{renderSidebar()}</aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 items-center gap-2 border-b px-3 md:hidden">
           <Button
@@ -197,9 +199,10 @@ export function AppShell() {
         onOpenChange={setMobileOpen}
         side={direction === "rtl" ? "right" : "left"}
         className="w-72 p-0"
+        showCloseButton={false}
       >
         <SheetTitle className="sr-only">{t("shell.nav")}</SheetTitle>
-        {sidebar}
+        {renderSidebar(() => setMobileOpen(false))}
       </Sheet>
       <Toaster dir={direction} />
       {requestScopedElicitation ? (
@@ -255,6 +258,7 @@ function SidebarContent({
   loading,
   wsStatus,
   onNavigate,
+  onClose,
 }: {
   pathname: string;
   sessions: SessionMeta[];
@@ -263,6 +267,7 @@ function SidebarContent({
   loading: boolean;
   wsStatus: "connecting" | "open" | "closed";
   onNavigate: () => void;
+  onClose?: () => void;
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -481,7 +486,19 @@ function SidebarContent({
         <Link to="/" onClick={onNavigate} className="flex items-center gap-2">
           <AacpcLogo className="h-6 w-auto" />
         </Link>
-        <ConnectionStatus status={wsStatus} />
+        <div className="flex items-center gap-1">
+          <ConnectionStatus status={wsStatus} />
+          {onClose ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t("shell.closeNav")}
+              onClick={onClose}
+            >
+              <X />
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div className="p-3">

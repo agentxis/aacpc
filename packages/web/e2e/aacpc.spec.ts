@@ -405,6 +405,39 @@ test("支持联合国六种官方语言并同步 lang 与 RTL", async ({ page })
   }
 });
 
+test("移动端抽屉的关闭按钮不与连接状态重叠", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url);
+  await page.getByRole("button", { name: "打开导航" }).click();
+  const sheet = page.locator('[data-slot="sheet"]');
+  await expect(sheet).toBeVisible();
+  await page.evaluate(async () => {
+    const animations = document.getAnimations().filter((animation) => {
+      const timing = animation.effect?.getTiming();
+      return timing?.iterations !== Infinity;
+    });
+    await Promise.all(
+      animations.map((animation) => animation.finished.catch(() => undefined)),
+    );
+  });
+  const closeButton = sheet.getByRole("button", { name: "关闭导航" });
+  const status = sheet.getByText("已连接");
+  await expect(closeButton).toBeVisible();
+  await expect(status).toBeVisible();
+  const closeBox = await closeButton.boundingBox();
+  const statusBox = await status.boundingBox();
+  expect(closeBox).not.toBeNull();
+  expect(statusBox).not.toBeNull();
+  const overlapping =
+    closeBox!.x < statusBox!.x + statusBox!.width &&
+    statusBox!.x < closeBox!.x + closeBox!.width &&
+    closeBox!.y < statusBox!.y + statusBox!.height &&
+    statusBox!.y < closeBox!.y + closeBox!.height;
+  expect(overlapping, "抽屉关闭按钮与连接状态重叠").toBe(false);
+  await closeButton.click();
+  await expect(sheet).toBeHidden();
+});
+
 test("会话列表提供会话快捷操作与行菜单", async ({ page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto(url);
