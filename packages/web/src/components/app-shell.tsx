@@ -1,13 +1,15 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import {
   Archive,
+  ArchiveRestore,
   Bot,
   CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Folder,
   FolderPlus,
   Info,
@@ -15,11 +17,16 @@ import {
   Menu,
   MessageSquarePlus,
   MoreHorizontal,
+  Pencil,
   Pin,
+  PinOff,
+  RotateCcw,
   Search,
   Settings,
+  Trash2,
   Wifi,
   WifiOff,
+  XCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -27,6 +34,7 @@ import { toast } from "sonner";
 import {
   AcpElicitationCard,
   cn,
+  copyText,
   useI18n,
   type ElicitationRequestView,
 } from "@aacpc/components";
@@ -216,6 +224,29 @@ export function AppShell() {
 type ViewMode = "grouped" | "tree" | "flat";
 type ArchiveMode = "active" | "all" | "archived";
 
+type SessionDialog =
+  | { kind: "rename"; session: SessionMeta }
+  | { kind: "archive"; session: SessionMeta }
+  | { kind: "delete"; session: SessionMeta };
+
+type SessionActionInput =
+  | { session: SessionMeta; kind: "rename"; name: string }
+  | { session: SessionMeta; kind: "pin"; pinned: boolean }
+  | {
+      session: SessionMeta;
+      kind: "close" | "reopen" | "archive" | "unarchive" | "delete";
+    };
+
+interface SessionRowActions {
+  onRename: (session: SessionMeta) => void;
+  onPinToggle: (session: SessionMeta) => void;
+  onClose: (session: SessionMeta) => void;
+  onReopen: (session: SessionMeta) => void;
+  onArchive: (session: SessionMeta) => void;
+  onDelete: (session: SessionMeta) => void;
+  onCopyId: (session: SessionMeta) => void;
+}
+
 function SidebarContent({
   pathname,
   sessions,
@@ -250,6 +281,8 @@ function SidebarContent({
     name: string;
   } | null>(null);
   const [removing, setRemoving] = useState<WorkspaceSummary | null>(null);
+  const [sessionDialog, setSessionDialog] = useState<SessionDialog | null>(null);
+  const [sessionRenameValue, setSessionRenameValue] = useState("");
 
   const setViewMode = (next: ViewMode) => {
     setView(next);
@@ -259,6 +292,84 @@ function SidebarContent({
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["sessions"] });
     void queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    void queryClient.invalidateQueries({ queryKey: ["bootstrap"] });
+  };
+
+  const sessionAction = useMutation({
+    mutationFn: async (input: SessionActionInput) => {
+      const id = input.session.id;
+      if (input.kind === "rename") return api.renameSession(id, input.name);
+      if (input.kind === "pin") return api.pinSession(id, input.pinned);
+      if (input.kind === "close") return api.closeSession(id);
+      if (input.kind === "reopen") return api.reopenSession(id);
+      if (input.kind === "archive") return api.archiveSession(id);
+      if (input.kind === "unarchive") return api.unarchiveSession(id);
+      return api.deleteSession(id);
+    },
+    onSuccess: (_result, input) => {
+      refresh();
+      if (input.kind !== "delete") {
+        void queryClient.invalidateQueries({ queryKey: ["session", input.session.id] });
+      }
+      if (input.kind === "rename") {
+        setSessionDialog(null);
+        return;
+      }
+      if (input.kind === "archive") {
+        setSessionDialog(null);
+        toast.success(t("shell.archived"));
+        if (pathname === `/sessions/${input.session.id}`) {
+          onNavigate();
+          navigate({ to: "/" });
+        }
+        return;
+      }
+      if (input.kind === "delete") {
+        setSessionDialog(null);
+        toast.success(t("shell.deleted"));
+        if (pathname === `/sessions/${input.session.id}`) {
+          onNavigate();
+          navigate({ to: "/" });
+        }
+        return;
+      }
+      if (input.kind === "pin") {
+        toast.success(input.pinned ? t("chat.toastPinned") : t("chat.toastUnpinned"));
+      } else if (input.kind === "close") {
+        toast.success(t("chat.toastClosed"));
+      } else if (input.kind === "reopen") {
+        toast.success(t("chat.toastReopened"));
+      } else if (input.kind === "unarchive") {
+        toast.success(t("shell.unarchived"));
+      }
+    },
+    onError: (error: unknown) =>
+      toast.error(error instanceof Error ? error.message : String(error)),
+  });
+
+  const sessionRowActions: SessionRowActions = {
+    onRename: (session) => {
+      setSessionRenameValue(session.title);
+      setSessionDialog({ kind: "rename", session });
+    },
+    onPinToggle: (session) =>
+      sessionAction.mutate({ session, kind: "pin", pinned: !session.pinned }),
+    onClose: (session) => sessionAction.mutate({ session, kind: "close" }),
+    onReopen: (session) => sessionAction.mutate({ session, kind: "reopen" }),
+    onArchive: (session) => {
+      if (session.archivedAt) {
+        sessionAction.mutate({ session, kind: "unarchive" });
+      } else {
+        setSessionDialog({ kind: "archive", session });
+      }
+    },
+    onDelete: (session) => setSessionDialog({ kind: "delete", session }),
+    onCopyId: (session) => {
+      void copyText(session.id).then((ok) => {
+        if (ok) toast.success(t("shell.sessionIdCopied"));
+        else toast.error(t("shell.sessionIdCopyFailed"));
+      });
+    },
   };
 
   const text = keyword.trim().toLowerCase();
@@ -365,7 +476,7 @@ function SidebarContent({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-14 items-center justify-between gap-2 border-b px-4">
         <Link to="/" onClick={onNavigate} className="flex items-center gap-2">
           <AacpcLogo className="h-6 w-auto" />
@@ -434,8 +545,8 @@ function SidebarContent({
         </div>
       ) : null}
 
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="flex flex-col gap-1 px-2 pb-3">
+      <ScrollArea className="min-h-0 min-w-0 flex-1">
+        <div className="flex min-w-0 flex-col gap-1 px-2 pb-3">
           {loading ? (
             <div className="flex flex-col gap-2 p-2">
               <Skeleton className="h-8 w-full" />
@@ -457,6 +568,7 @@ function SidebarContent({
                       active={pathname === "/sessions/" + session.id}
                       agentName={agentNames.get(session.agentId) ?? session.agentId}
                       onNavigate={onNavigate}
+                      actions={sessionRowActions}
                     />
                   ))}
                 </div>
@@ -470,6 +582,7 @@ function SidebarContent({
                       active={pathname === "/sessions/" + session.id}
                       agentName={agentNames.get(session.agentId) ?? session.agentId}
                       onNavigate={onNavigate}
+                      actions={sessionRowActions}
                     />
                   ))
                 : orderedGroups.map((group) => {
@@ -574,6 +687,7 @@ function SidebarContent({
                                   agentNames.get(session.agentId) ?? session.agentId
                                 }
                                 onNavigate={onNavigate}
+                                actions={sessionRowActions}
                               />
                             ))
                           : null}
@@ -654,6 +768,114 @@ function SidebarContent({
           </Button>
         </DialogFooter>
       </Dialog>
+
+      <Dialog
+        isOpen={sessionDialog?.kind === "rename"}
+        onOpenChange={(open) => !open && setSessionDialog(null)}
+      >
+        <DialogHeader>
+          <DialogTitle>{t("chat.renameTitle")}</DialogTitle>
+          {sessionDialog?.kind === "rename" ? (
+            <DialogDescription className="truncate">
+              {sessionDialog.session.title}
+            </DialogDescription>
+          ) : null}
+        </DialogHeader>
+        <Input
+          value={sessionRenameValue}
+          onChange={(event) => setSessionRenameValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" &&
+              sessionDialog?.kind === "rename" &&
+              sessionRenameValue.trim() &&
+              !sessionAction.isPending
+            ) {
+              sessionAction.mutate({
+                session: sessionDialog.session,
+                kind: "rename",
+                name: sessionRenameValue.trim(),
+              });
+            }
+          }}
+          placeholder={t("chat.sessionNameInput")}
+        />
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setSessionDialog(null)}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            onClick={() => {
+              if (sessionDialog?.kind !== "rename") return;
+              sessionAction.mutate({
+                session: sessionDialog.session,
+                kind: "rename",
+                name: sessionRenameValue.trim(),
+              });
+            }}
+            isDisabled={!sessionRenameValue.trim() || sessionAction.isPending}
+          >
+            {t("common.save")}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+
+      <Dialog
+        isOpen={sessionDialog?.kind === "archive"}
+        onOpenChange={(open) => !open && setSessionDialog(null)}
+        showCloseButton={false}
+      >
+        <DialogHeader>
+          <DialogTitle>{t("chat.archiveTitle")}</DialogTitle>
+          <DialogDescription>{t("chat.archiveDescription")}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setSessionDialog(null)}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            onClick={() => {
+              if (sessionDialog?.kind !== "archive") return;
+              sessionAction.mutate({
+                session: sessionDialog.session,
+                kind: "archive",
+              });
+            }}
+            isDisabled={sessionAction.isPending}
+          >
+            {t("shell.archive")}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+
+      <Dialog
+        isOpen={sessionDialog?.kind === "delete"}
+        onOpenChange={(open) => !open && setSessionDialog(null)}
+        showCloseButton={false}
+      >
+        <DialogHeader>
+          <DialogTitle>{t("chat.deleteTitle")}</DialogTitle>
+          <DialogDescription>{t("chat.deleteDescription")}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setSessionDialog(null)}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              if (sessionDialog?.kind !== "delete") return;
+              sessionAction.mutate({
+                session: sessionDialog.session,
+                kind: "delete",
+              });
+            }}
+            isDisabled={sessionAction.isPending}
+          >
+            {t("common.delete")}
+          </Button>
+        </DialogFooter>
+      </Dialog>
     </div>
   );
 }
@@ -663,39 +885,148 @@ function SessionRow({
   active,
   agentName,
   onNavigate,
+  actions,
 }: {
   session: SessionMeta;
   active: boolean;
   agentName: string;
   onNavigate: () => void;
+  actions: SessionRowActions;
 }) {
   const { t, locale } = useI18n();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const archived = Boolean(session.archivedAt);
+  const quickActionsClass = cn(
+    "items-center gap-0.5",
+    menuOpen ? "flex" : "hidden group-hover/session:flex group-focus-within/session:flex",
+  );
   return (
-    <Link
-      to="/sessions/$sessionId"
-      params={{ sessionId: session.id }}
-      onClick={onNavigate}
+    <div
+      data-session-id={session.id}
       className={cn(
-        "ms-4 flex flex-col gap-0.5 rounded-xl px-3 py-2 text-sm transition-colors",
+        "group/session ms-4 flex min-w-0 items-start rounded-xl text-sm transition-colors",
         active
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
       )}
     >
-      <span className="flex items-center justify-between gap-2">
-        <span className="truncate font-medium">{truncate(session.title, 24)}</span>
-        <span className="flex shrink-0 items-center gap-1">
-          {session.pinned ? <Pin className="size-3 text-primary" /> : null}
-          <StatusDot status={session.status} />
+      <Link
+        to="/sessions/$sessionId"
+        params={{ sessionId: session.id }}
+        onClick={onNavigate}
+        className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-xl px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex min-w-0 items-center justify-between gap-2">
+          <span className="truncate font-medium" title={session.title}>
+            {truncate(session.title, 24)}
+          </span>
+          <span className="flex shrink-0 items-center gap-1">
+            {session.pinned ? <Pin className="size-3 text-primary" /> : null}
+            <StatusDot status={session.status} />
+          </span>
         </span>
-      </span>
-      <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="truncate">{agentName}</span>
-        <span className="shrink-0">
-          {session.archivedAt ? t("shell.archived") : relativeTime(session.updatedAt, locale)}
+        <span className="flex min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span className="truncate">{agentName}</span>
+          <span className="shrink-0">
+            {archived ? t("shell.archived") : relativeTime(session.updatedAt, locale)}
+          </span>
         </span>
-      </span>
-    </Link>
+      </Link>
+      <div className="flex shrink-0 items-center gap-0.5 pe-1 pt-1.5">
+        <span className={quickActionsClass}>
+          {archived ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={t("chat.unarchive")}
+              onClick={() => actions.onArchive(session)}
+            >
+              <ArchiveRestore />
+            </Button>
+          ) : (
+            <>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={session.pinned ? t("chat.unpin") : t("chat.pin")}
+                onClick={() => actions.onPinToggle(session)}
+              >
+                {session.pinned ? <PinOff /> : <Pin />}
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={t("shell.archive")}
+                onClick={() => actions.onArchive(session)}
+              >
+                <Archive />
+              </Button>
+            </>
+          )}
+        </span>
+        <DropdownMenuTrigger onOpenChange={setMenuOpen}>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={t("shell.sessionRowActions", { title: session.title })}
+          >
+            <MoreHorizontal />
+          </Button>
+          <DropdownMenu className="w-auto min-w-44">
+            <DropdownMenuLabel className="max-w-52 truncate">
+              {session.title}
+            </DropdownMenuLabel>
+            {!archived ? (
+              <DropdownMenuItem onAction={() => actions.onPinToggle(session)}>
+                {session.pinned ? <PinOff /> : <Pin />}
+                {session.pinned ? t("chat.unpin") : t("chat.pin")}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem onAction={() => actions.onRename(session)}>
+              <Pencil />
+              {t("shell.rename")}
+            </DropdownMenuItem>
+            {!archived ? (
+              session.status === "closed" ? (
+                <DropdownMenuItem onAction={() => actions.onReopen(session)}>
+                  <RotateCcw />
+                  {t("chat.reopen")}
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onAction={() => actions.onClose(session)}>
+                  <XCircle />
+                  {t("chat.closeSession")}
+                </DropdownMenuItem>
+              )
+            ) : null}
+            <DropdownMenuItem onAction={() => actions.onCopyId(session)}>
+              <Copy />
+              {t("shell.copySessionId")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {archived ? (
+              <DropdownMenuItem onAction={() => actions.onArchive(session)}>
+                <ArchiveRestore />
+                {t("chat.unarchive")}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onAction={() => actions.onArchive(session)}>
+                <Archive />
+                {t("chat.archiveHide")}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onAction={() => actions.onDelete(session)}
+            >
+              <Trash2 />
+              {t("chat.deletePermanent")}
+            </DropdownMenuItem>
+          </DropdownMenu>
+        </DropdownMenuTrigger>
+      </div>
+    </div>
   );
 }
 
