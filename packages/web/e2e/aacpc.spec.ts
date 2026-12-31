@@ -404,3 +404,92 @@ test("支持联合国六种官方语言并同步 lang 与 RTL", async ({ page })
     });
   }
 });
+
+test("会话列表提供会话快捷操作与行菜单", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(url);
+  await page.getByRole("button", { name: /创建会话/ }).click();
+  await expect(page).toHaveURL(/\/sessions\//);
+  const sessionId = page.url().split("/sessions/")[1]!.split(/[?#]/)[0]!;
+  const rows = page.locator(`[data-session-id="${sessionId}"]`);
+  await expect(rows).toHaveCount(1);
+
+  const openMenu = async () => {
+    await rows.first().hover();
+    await rows.first().getByRole("button", { name: /会话「/ }).click();
+  };
+
+  const row = rows.first();
+  await row.hover();
+  await expect(row.getByRole("button", { name: "置顶", exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: "归档", exact: true })).toBeVisible();
+
+  await row.getByRole("button", { name: "置顶", exact: true }).click();
+  await expect(page.getByText("已置顶").first()).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  const pinnedRow = rows.first();
+  await pinnedRow.hover();
+  await pinnedRow.getByRole("button", { name: "取消置顶", exact: true }).click();
+  await expect(page.getByText("已取消置顶").first()).toBeVisible();
+  await expect(rows).toHaveCount(1);
+
+  await openMenu();
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  const renameDialog = page.getByRole("dialog");
+  await expect(renameDialog.getByText("重命名会话")).toBeVisible();
+  await renameDialog.locator("input").fill("e2e 快捷操作会话");
+  await renameDialog.getByRole("button", { name: "保存" }).click();
+  await expect(rows.first().getByText("e2e 快捷操作会话")).toBeVisible();
+
+  await openMenu();
+  await page.getByRole("menuitem", { name: "复制 Session ID", exact: true }).click();
+  await expect(page.getByText("Session ID 已复制").first()).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(sessionId);
+
+  await openMenu();
+  await page.getByRole("menuitem", { name: "关闭会话", exact: true }).click();
+  await expect(page.getByText("已关闭会话，历史记录与 agent 会话仍保留").first()).toBeVisible();
+  await expect
+    .poll(async () => (await api<{ session: { status: string } }>(`/api/sessions/${sessionId}`)).session.status)
+    .toBe("closed");
+  await openMenu();
+  await expect(page.getByRole("menuitem", { name: "恢复会话", exact: true })).toBeVisible();
+  await page.getByRole("menuitem", { name: "恢复会话", exact: true }).click();
+  await expect(page.getByText("已恢复 agent 会话").first()).toBeVisible();
+
+  const activeRow = rows.first();
+  await activeRow.hover();
+  await activeRow.getByRole("button", { name: "归档", exact: true }).click();
+  const archiveDialog = page.getByRole("dialog");
+  await expect(archiveDialog.getByText("归档这个会话？")).toBeVisible();
+  await archiveDialog.getByRole("button", { name: "归档", exact: true }).click();
+  await expect(page.getByText("已归档").first()).toBeVisible();
+  await expect(page).not.toHaveURL(new RegExp(sessionId));
+  await expect(rows).toHaveCount(0);
+
+  await page.getByRole("button", { name: "视图", exact: true }).click();
+  await page.getByRole("menuitem", { name: "仅归档", exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  const archivedRow = rows.first();
+  await archivedRow.hover();
+  await expect(archivedRow.getByRole("button", { name: "置顶", exact: true })).toHaveCount(0);
+  await archivedRow.getByRole("button", { name: /会话「/ }).click();
+  await expect(page.getByRole("menuitem", { name: "置顶", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "关闭会话", exact: true })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "取消归档", exact: true }).click();
+  await expect(page.getByText("已取消归档").first()).toBeVisible();
+  await expect(rows).toHaveCount(0);
+
+  await page.getByRole("button", { name: "视图", exact: true }).click();
+  await page.getByRole("menuitem", { name: "隐藏归档", exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  await openMenu();
+  await page.getByRole("menuitem", { name: "删除会话（永久）", exact: true }).click();
+  const deleteDialog = page.getByRole("dialog");
+  await expect(deleteDialog.getByText("永久删除这个会话？")).toBeVisible();
+  await deleteDialog.getByRole("button", { name: "删除", exact: true }).click();
+  await expect(page.getByText("会话已删除").first()).toBeVisible();
+  await expect(rows).toHaveCount(0);
+});
