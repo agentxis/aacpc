@@ -6,6 +6,29 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-31
+
+### Added
+
+- Session resume support via ACP `session/resume` for agents that do not advertise `session/load`
+  (such as DeepSeek Harness / dsh), covering restore, restart recovery and importing existing
+  sessions.
+- Agent-level ACP authentication flow: `authMethods` are surfaced when an agent requires sign-in,
+  sign-in URLs from agent notifications are relayed to the Web UI, the session API returns HTTP
+  `401 auth_required`, and session creation is retried after login.
+
+### Changed
+
+- Upgraded `@agentclientprotocol/sdk` to 2.16.1.
+
+### Fixed
+
+- Restoring or reopening a session that already has local events no longer duplicates history:
+  `session/load` replay updates are suppressed for those sessions while newly imported sessions
+  still receive history.
+- Session restore and import errors now include the agent-provided error detail (for example when
+  a session is already owned by another process) instead of only a generic `Internal error`.
+
 ## [0.2.2] - 2026-12-29
 
 ### Fixed
