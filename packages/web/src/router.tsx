@@ -4,6 +4,7 @@ import { AppShell } from "./components/app-shell";
 import { AboutPage } from "./routes/about";
 import { AgentsPage } from "./routes/agents";
 import { ChatPage } from "./routes/chat";
+import { RemoteAccessPage } from "./routes/remote-access";
 import { SchedulesPage } from "./routes/schedules";
 import { SettingsPage } from "./routes/settings";
 
@@ -25,6 +26,12 @@ const agentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/agents",
   component: AgentsPage,
+});
+
+const remoteAccessRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/remote-access",
+  component: RemoteAccessPage,
 });
 
 const settingsRoute = createRoute({
@@ -49,6 +56,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   sessionRoute,
   agentsRoute,
+  remoteAccessRoute,
   schedulesRoute,
   settingsRoute,
   aboutRoute,

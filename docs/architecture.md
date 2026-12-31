@@ -2,7 +2,7 @@
 
 ```text
 Browser (React 19 + shadcn/ui + TanStack) — packages/web (@aacpc/web)
-   │ REST + WebSocket (127.0.0.1, token), types in @aacpc/protocol
+   │ REST + WebSocket (loopback, token/cookie), types in @aacpc/protocol
    ▼
 AACPC Node process — packages/aacpc (aacpc CLI)
    ├─ Fastify: static assets / API / WebSocket event bus (thin adapter)
@@ -66,6 +66,8 @@ as closed.
 ├─ aacpc.db          # SQLite (WAL): sessions, events, workspaces, kv, schedule_task
 ├─ config.json
 ├─ agents.json
+├─ auth-secret       # signing key for browser session cookies (0600)
+├─ remote-access.json # signed-in browser sessions / device list (0600)
 ├─ sessions.json.bak-* / workspaces.json.bak-*   # one-time migration backups
 └─ logs/aacpc.log
 ```
@@ -83,8 +85,16 @@ never returned to the browser in plaintext. `config.json` also stores `defaultAg
 
 ## Security
 
-- The server binds to loopback by default; REST and WebSocket require the startup token.
-- WebSocket upgrades validate the `Origin` header.
+- The server binds to loopback by default. Opening the launch URL exchanges the startup token for a signed 30-day
+  `HttpOnly; SameSite=Strict` session cookie; pages require the cookie, REST accepts the cookie or `X-AACPC-Token`,
+  and WebSocket accepts the cookie or `?token=`.
+- All HTTP and WebSocket requests pass a browser trust fence: the `Host` must be loopback, the bound address, or a
+  `--trusted-host` authority; `Origin` must match the request authority; `sec-fetch-site: cross-site` is rejected.
+  See [remote-access.md](remote-access.md).
+- `--public-url` only advertises the external URL; `--tls-cert`/`--tls-key` can terminate TLS directly.
+- Signed-in browser sessions are tracked in `remote-access.json`, so the Remote access page can list devices, show
+  WebSocket presence, issue 120-second one-time QR login invitations, and revoke other sessions. One-time codes are
+  exchanged on the anonymous `/login` page (fragment `#code=` never reaches server logs) and still pass the trust fence.
 - The default permission policy is `ask`. Users may explicitly configure `allow` or `deny` in Settings; auto-approval
   should only be used in trusted local environments. Unanswered requests time out as cancelled.
 - `fs` and `terminal` are not a sandbox: an ACP agent can execute local commands. The security boundary is a trusted

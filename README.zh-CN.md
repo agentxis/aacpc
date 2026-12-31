@@ -104,7 +104,9 @@ npm start
 ## 使用
 
 ```bash
-aacpc [--port 7317] [--host 127.0.0.1] [--data-dir ~/.aacpc] [--token <token>] [--no-open] [--verbose]
+aacpc [--port 7317] [--host 127.0.0.1] [--data-dir ~/.aacpc] [--token <token>]
+      [--public-url <url>] [--trusted-host <authority>] [--tls-cert <file> --tls-key <file>]
+      [--no-open] [--verbose]
 aacpc --version
 ```
 
@@ -114,6 +116,9 @@ aacpc --version
 | `--host` | 监听地址（默认 `127.0.0.1`） |
 | `--data-dir` | 数据目录（默认 `~/.aacpc`） |
 | `--token` | 访问 token（默认每次启动随机生成） |
+| `--public-url` | 对外公告的 HTTP(S) 根地址，用于打印/打开的 URL；只做公告不授予信任；仅支持根路径 |
+| `--trusted-host` | 允许的浏览器 `Host`/`Origin` authority（`host` 或 `host:port`，可重复） |
+| `--tls-cert` / `--tls-key` | 直接以 HTTPS 监听所需的 PEM 证书链与无口令私钥（必须同时提供） |
 | `--no-open` | 不自动打开浏览器 |
 | `--verbose` | 调试日志 |
 
@@ -124,8 +129,33 @@ aacpc --version
 ├── config.json     # 语言、主题、默认工作目录/agent/模型/权限、UI 偏好
 ├── agents.json     # agent 命令、参数、环境变量与默认值
 ├── aacpc.db        # SQLite：会话、事件历史、工作区、kv
+├── auth-secret     # 浏览器会话 Cookie 签名密钥（0600）
+├── remote-access.json  # 已登录浏览器会话/设备列表（0600）
 └── logs/
 ```
+
+### 远程访问
+
+打开启动时打印的 `/?token=...` URL 后，服务端把启动令牌换取为 30 天有效的签名 `HttpOnly; SameSite=Strict`
+会话 Cookie 并 303 跳转到 `./`；签名密钥持久化在 `auth-secret`，重启后 Cookie 仍有效。页面请求需要该 Cookie，
+`/api/*` 接受 Cookie 或 `X-AACPC-Token` 请求头，`/ws` 接受 Cookie 或 `?token=` 查询参数。
+
+通过反向代理或原生 TLS 暴露服务时：
+
+```bash
+aacpc --host 127.0.0.1 --port 7318 --no-open \
+  --public-url https://app.example:8443/ \
+  --trusted-host app.example:8443
+```
+
+所有请求先经过浏览器信任栅栏：`Host` 必须是回环地址、监听绑定地址或 `--trusted-host` 声明的 authority；跨站请求
+或与 `Host` 不同源的 `Origin` 会返回 403。反向代理必须保留浏览器可见的 `Host`（含端口）并转发 WebSocket 升级。
+`--public-url` 只用于公告地址、不授予信任，也不支持路径前缀。完整说明（Cookie 模型、nginx 示例、TLS 参数与排查）
+见 [docs/remote-access.md](docs/remote-access.md)。
+
+登录后侧边栏的「远程访问」页面（`/remote-access`）提供类似 `dsh web` 远程连接设置的管理入口：复制带令牌的登录
+链接、生成/重新生成/取消 120 秒一次性二维码登录（匿名 `/login` 页兑换），以及查看已登录设备的在线状态并退出其他
+设备。只有地址受信任时才在链接与二维码中包含凭据；回环地址显示链接但不提供二维码，未受信任地址只显示干净地址。
 
 旧版 `sessions.json` / `workspaces.json` 会在首次启动时自动迁移，并保留为 `.bak-<时间戳>` 备份。
 
@@ -161,7 +191,7 @@ AACPC Web 界面支持联合国六种官方语言：阿拉伯语、中文、英�
 
 ```text
 浏览器（React 19 + shadcn/ui + TanStack）— packages/web（@aacpc/web）
-        │  HTTP / WebSocket（token 保护，类型协议在 @aacpc/protocol）
+        │  HTTP / WebSocket（token 或会话 Cookie，类型协议在 @aacpc/protocol）
         ▼
 AACPC 服务端 + CLI — packages/aacpc（aacpc）
         │

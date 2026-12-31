@@ -29,9 +29,9 @@ export function startWs(): void {
 
 function connect(): void {
   const token = getToken();
-  if (!token) return;
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+  const query = token ? `?token=${encodeURIComponent(token)}` : "";
+  const url = `${protocol}//${window.location.host}/ws${query}`;
   socket = new WebSocket(url);
 
   socket.addEventListener("open", () => {
@@ -52,8 +52,12 @@ function connect(): void {
     }
   });
 
-  socket.addEventListener("close", () => {
+  socket.addEventListener("close", (event) => {
     setStatus("closed");
+    if (event.code === 1008) {
+      started = false;
+      return;
+    }
     scheduleReconnect();
   });
 

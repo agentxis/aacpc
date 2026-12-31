@@ -424,5 +424,53 @@ export interface AuthRequiredResponse {
   authMethods: AuthMethodView[];
 }
 
+
+export type RemoteAccessAvailability = "available" | "unreachable-host" | "untrusted-host";
+
+export interface RemoteAccessDeploymentView {
+  url: string;
+  availability: RemoteAccessAvailability;
+  loginUrlAllowed: boolean;
+  http: boolean;
+}
+
+export interface RemoteAccessSessionView {
+  id: string;
+  name: string;
+  kind: "link" | "qr";
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  online: boolean;
+  current: boolean;
+}
+
+export interface RemoteAccessStatusResponse {
+  deployment: RemoteAccessDeploymentView;
+  loginUrl?: string;
+  sessions: RemoteAccessSessionView[];
+  currentSessionId?: string;
+}
+
+export interface RemoteAccessInviteView {
+  id: string;
+  url: string;
+  lifetimeMs: number;
+  expiresAt: string;
+}
+
+export type RemoteAccessInviteState =
+  | "pending"
+  | "used"
+  | "expired"
+  | "cancelled"
+  | "replaced";
+
+export interface RemoteAccessInviteStatusView {
+  id: string;
+  status: RemoteAccessInviteState;
+  remainingSeconds: number;
+}
+
 export type AuthMethodLike = Pick<AuthMethod, "id" | "name" | "description">;
 export type SessionModeStateLike = SessionModeState;

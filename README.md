@@ -114,7 +114,9 @@ The server prints a local URL containing an access token. Open that URL; never e
 ## Usage
 
 ```bash
-aacpc [--port 7317] [--host 127.0.0.1] [--data-dir ~/.aacpc] [--token <token>] [--no-open] [--verbose]
+aacpc [--port 7317] [--host 127.0.0.1] [--data-dir ~/.aacpc] [--token <token>]
+      [--public-url <url>] [--trusted-host <authority>] [--tls-cert <file> --tls-key <file>]
+      [--no-open] [--verbose]
 aacpc --version
 ```
 
@@ -124,6 +126,9 @@ aacpc --version
 | `--host` | Bind address (default `127.0.0.1`) |
 | `--data-dir` | Data directory (default `~/.aacpc`) |
 | `--token` | Access token (random per start by default) |
+| `--public-url` | Advertised HTTP(S) root used in the printed/opened URL; grants no host trust; root path only |
+| `--trusted-host` | Browser `Host`/`Origin` authority to accept (`host` or `host:port`; repeatable) |
+| `--tls-cert` / `--tls-key` | Serve HTTPS directly with a PEM certificate chain and unencrypted private key (both required) |
 | `--no-open` | Do not open the browser automatically |
 | `--verbose` | Debug logging |
 
@@ -134,8 +139,37 @@ Data layout:
 ├── config.json     # language, theme, default cwd/agent/model/permission, UI preferences
 ├── agents.json     # agent commands, args, env and defaults
 ├── aacpc.db        # SQLite: sessions, event history, workspaces, kv
+├── auth-secret     # signing key for browser session cookies (0600)
+├── remote-access.json  # signed-in browser sessions / device list (0600)
 └── logs/
 ```
+
+### Remote access
+
+Opening the printed `/?token=...` URL exchanges the launch token for a 30-day signed `HttpOnly; SameSite=Strict`
+session cookie and redirects to `./`; the signing key persists in `auth-secret`, so cookies survive restarts. Pages
+require the cookie, `/api/*` accepts either the cookie or the `X-AACPC-Token` header, and `/ws` accepts either the
+cookie or `?token=`.
+
+To expose AACPC behind a reverse proxy or direct TLS listener:
+
+```bash
+aacpc --host 127.0.0.1 --port 7318 --no-open \
+  --public-url https://app.example:8443/ \
+  --trusted-host app.example:8443
+```
+
+All requests pass a browser trust fence first: `Host` must be loopback, the bound address, or declared by
+`--trusted-host`; cross-site requests and non-matching `Origin` headers are rejected with 403. The proxy must preserve
+the browser-visible `Host` (including port) and forward WebSocket upgrades. `--public-url` only advertises the address
+and does not grant trust, and path prefixes are not supported. See [docs/remote-access.md](docs/remote-access.md) for the
+cookie model, nginx example, TLS flags and troubleshooting.
+
+After signing in, the **Remote access** page in the sidebar (or `dsh web`-style remote connection settings)
+manages access: copy the tokenized login link, create/regenerate/cancel one-time QR code logins (120s, exchanged on the
+anonymous `/login` page), and view signed-in devices with online status and sign-out for other devices. Login links and
+QR codes only include credentials when the advertised address is trusted; loopback deployments show the link but hide
+QR login, while untrusted hosts show a clean URL only.
 
 Older `sessions.json` / `workspaces.json` data is imported once and kept as a `.bak-<timestamp>` backup.
 
@@ -176,7 +210,7 @@ See [docs/sessions.md](docs/sessions.md) for details.
 
 ```text
 Browser (React 19 + shadcn/ui + TanStack) — packages/web (@aacpc/web)
-        │  HTTP / WebSocket (token protected, typed protocol in @aacpc/protocol)
+        │  HTTP / WebSocket (token or session cookie, typed protocol in @aacpc/protocol)
         ▼
 AACPC server + CLI — packages/aacpc (aacpc)
         │

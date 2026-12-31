@@ -32,6 +32,6 @@ export default defineConfig({
     outDir: "../dist",
     emptyOutDir: true,
     // The app ships Streamdown/Shiki; the main bundle is intentionally large.
-    chunkSizeWarningLimit: 1500,
+    chunkSizeWarningLimit: 2048,
   },
 });
