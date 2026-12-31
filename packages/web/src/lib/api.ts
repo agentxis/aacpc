@@ -10,6 +10,9 @@ import type {
   ImportSessionRequest,
   PendingElicitation,
   PendingPermission,
+  RemoteAccessInviteStatusView,
+  RemoteAccessInviteView,
+  RemoteAccessStatusResponse,
   ScheduleRunResponse,
   ScheduleTaskView,
   SessionEventPage,
@@ -32,15 +35,13 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
-  if (!token) throw new ApiError(translate("common.missingToken"), 401);
-
   const headers = new Headers(init.headers);
-  headers.set("X-AACPC-Token", token);
+  if (token) headers.set("X-AACPC-Token", token);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
   const text = await response.text();
   let body: unknown;
   if (text) {
@@ -227,6 +228,19 @@ export const api = {
     request<SessionMeta>(`/api/sessions/${sessionId}/rename`, {
       method: "POST",
       body: JSON.stringify({ name }),
+    }),
+  remoteAccess: () => request<RemoteAccessStatusResponse>("/api/remote-access"),
+  createRemoteInvite: () =>
+    request<RemoteAccessInviteView>("/api/remote-access/invites", { method: "POST" }),
+  remoteInvite: (id: string) =>
+    request<RemoteAccessInviteStatusView>(`/api/remote-access/invites/${id}`),
+  cancelRemoteInvite: (id: string) =>
+    request<RemoteAccessInviteStatusView>(`/api/remote-access/invites/${id}`, {
+      method: "DELETE",
+    }),
+  revokeRemoteSession: (id: string) =>
+    request<{ ok: boolean; closed?: number }>(`/api/remote-access/sessions/${id}`, {
+      method: "DELETE",
     }),
   schedules: () => request<ScheduleTaskView[]>("/api/schedules"),
   createSchedule: (input: CreateScheduleRequest) =>

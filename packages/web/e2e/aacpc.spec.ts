@@ -405,6 +405,112 @@ test("支持联合国六种官方语言并同步 lang 与 RTL", async ({ page })
   }
 });
 
+test("远程访问页面展示访问地址、当前设备与不可达提示", async ({ page }) => {
+  await page.goto(url);
+  await page.getByRole("link", { name: "远程访问" }).click();
+  await expect(page.getByRole("heading", { name: "远程访问" })).toBeVisible();
+  await expect(page.getByText("当前地址无法用于跨设备登录")).toBeVisible();
+  await expect(page.getByText("访问地址", { exact: true })).toBeVisible();
+  const linkText = await page.locator("code").filter({ hasText: "token=" }).first().textContent();
+  expect(linkText).toContain("token=" + token);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "复制链接" }).click();
+  await expect(page.getByText("链接已复制").first()).toBeVisible();
+  await expect(page.getByText("请勿公开分享登录链接")).toBeVisible();
+  await expect(page.getByText("包含登录凭据")).toBeVisible();
+  await expect(page.getByText("设备管理")).toBeVisible();
+  await expect(page.getByText("当前设备")).toBeVisible();
+  await expect(page.getByText("二维码登录", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByTestId("current-remote-device").getByRole("button", { name: "退出登录" }),
+  ).toHaveCount(0);
+});
+
+test("远程访问页面支持二维码登录、设备在线与退出登录", async ({ page }) => {
+  const ownData = await mkdtemp(join(tmpdir(), "aacpc-e2e-remote-data-"));
+  const ownWork = await mkdtemp(join(tmpdir(), "aacpc-e2e-remote-work-"));
+  const remoteChild = spawn(
+    process.execPath,
+    [
+      cliPath,
+      "--port",
+      "0",
+      "--host",
+      "127.0.0.1",
+      "--token",
+      token,
+      "--data-dir",
+      ownData,
+      "--no-open",
+      "--public-url",
+      "https://public.example:8443/",
+      "--trusted-host",
+      "public.example:8443",
+    ],
+    { env: { ...process.env, AACPC_NO_OPEN: "1", NODE_ENV: "test" }, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  try {
+    const localUrl = await waitForUrl(remoteChild);
+    const port = Number(new URL(localUrl).port);
+    await page.goto(localUrl);
+    await page.getByRole("link", { name: "远程访问" }).click();
+    await expect(page.getByRole("heading", { name: "远程访问" })).toBeVisible();
+    await expect(page.getByText("通过以下方式，在其他设备上登录并使用 AACPC。")).toBeVisible();
+    await expect(page.getByText("二维码登录", { exact: true })).toBeVisible();
+
+    const invitePromise = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/remote-access/invites") &&
+        response.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "生成二维码" }).click();
+    const invite = (await (await invitePromise).json()) as { id: string; url: string };
+    const code = decodeURIComponent(new URL(invite.url).hash.replace(/^#code=/, ""));
+    await expect(page.getByRole("img", { name: "一次性登录二维码" })).toBeVisible();
+    await expect(page.getByText(/秒后过期/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "取消" })).toBeVisible();
+
+    const otherContext = await page.context().browser()!.newContext({
+      locale: "zh-CN",
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1",
+    });
+    const otherPage = await otherContext.newPage();
+    try {
+      await otherPage.goto(`http://127.0.0.1:${port}/login#code=${encodeURIComponent(code)}`);
+      await expect(otherPage).toHaveURL(`http://127.0.0.1:${port}/`);
+      await expect(otherPage.getByRole("button", { name: /新建会话/ })).toBeVisible();
+    } finally {
+      await otherContext.close();
+    }
+
+    await expect(page.getByText("二维码已使用，请在手机上确认是否已登录")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText("Safari · iOS")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "退出登录" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("退出 Safari · iOS 的登录？")).toBeVisible();
+    await dialog.getByRole("button", { name: "退出登录" }).click();
+    await expect(page.getByText("已退出该设备的登录").first()).toBeVisible();
+    await expect(page.getByText("Safari · iOS")).toHaveCount(0, { timeout: 10_000 });
+  } finally {
+    if (!remoteChild.killed) {
+      remoteChild.kill("SIGTERM");
+      await new Promise((resolveExit) => {
+        const timer = setTimeout(() => resolveExit(undefined), 3000);
+        remoteChild.once("exit", () => {
+          clearTimeout(timer);
+          resolveExit(undefined);
+        });
+      });
+    }
+    await rm(ownData, { recursive: true, force: true });
+    await rm(ownWork, { recursive: true, force: true });
+  }
+});
+
 test("移动端抽屉的关闭按钮不与连接状态重叠", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url);

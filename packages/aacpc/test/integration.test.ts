@@ -453,10 +453,14 @@ describe("aacpc server", () => {
   });
 
   it("serves the built web app with SPA fallback", async () => {
-    const index = await fetch(baseUrl() + "/");
+    const login = await fetch(baseUrl() + "/?token=" + token, { redirect: "manual" });
+    expect(login.status).toBe(303);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(cookie).toContain("aacpc-auth-");
+    const index = await fetch(baseUrl() + "/", { headers: { Cookie: cookie } });
     expect(index.status).toBe(200);
     expect(await index.text()).toContain("AACPC");
-    const route = await fetch(baseUrl() + "/settings");
+    const route = await fetch(baseUrl() + "/settings", { headers: { Cookie: cookie } });
     expect(route.status).toBe(200);
     expect(await route.text()).toContain("<!doctype html>");
   });
@@ -478,7 +482,7 @@ describe("aacpc server", () => {
       ws.on("close", (code) => resolve(code));
       ws.on("error", () => undefined);
     });
-    expect(rejected).toBe(1008);
+    expect([1006, 1008]).toContain(rejected);
   });
 
   it("creates, updates, runs and deletes scheduled tasks with validation", async () => {

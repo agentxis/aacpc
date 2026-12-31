@@ -7,23 +7,28 @@ AACPC 浏览器界面通过带启动令牌的 REST 与 WebSocket 连接本地服
 
 ### Requirement: 浏览器令牌处理
 
-浏览器客户端 SHALL 在页面加载时从 URL 查询参数 ?token= 读取访问令牌，将其保存到本地存储，并从地址栏 URL 中移除该参数。后续 API 请求 SHALL 在 X-AACPC-Token 请求头中携带该令牌，WebSocket 连接 SHALL 使用该令牌；本地存储中没有令牌时，API 请求 SHALL 失败并提示通过带令牌的本地地址访问。
+浏览器客户端 SHALL 在页面加载时兼容读取 URL 查询参数 ?token=（若存在则保存到本地存储并从地址栏移除）。后续 API 请求 SHALL 在本地存储存在令牌时于 X-AACPC-Token 请求头中携带令牌，并始终使用同源 Cookie；本地存储没有令牌但存在有效会话 Cookie 时 API 请求 SHALL 成功。WebSocket 连接 SHALL 在本地存在令牌时使用 token 查询参数，否则依赖同源 Cookie；服务端以未授权状态（1008）关闭连接后客户端 SHALL 停止自动重连。API 返回 401 且无法认证时，界面 SHALL 显示重新打开启动 URL 的提示，而不是要求必须存在 localStorage 令牌。
 
 #### Scenario: 首次带令牌访问
 
 - **WHEN** 浏览器打开服务打印的带 ?token= 的 URL
-- **THEN** 客户端保存令牌并从地址栏移除 token 参数
-- **AND** 后续请求携带该令牌
+- **THEN** 服务端换取会话 Cookie 后浏览器可继续访问 API 与 WebSocket
+- **AND** 若页面仍从 URL 读取到 token，则保存到本地存储并移除地址栏 token 参数
 
 #### Scenario: 刷新页面后保留令牌
 
-- **WHEN** 用户刷新已保存令牌的页面
-- **THEN** 客户端从本地存储读取令牌并继续访问 API
+- **WHEN** 用户刷新已获得会话 Cookie 的页面且本地存储没有令牌
+- **THEN** 客户端凭同源 Cookie 继续访问 API 与 WebSocket
 
 #### Scenario: 缺少令牌
 
-- **WHEN** 本地存储没有令牌且用户发起 API 请求
-- **THEN** 客户端显示缺少访问令牌的错误提示
+- **WHEN** 浏览器既没有本地令牌也没有有效会话 Cookie
+- **THEN** 服务端返回 401，界面显示重新打开启动 URL 的提示
+
+#### Scenario: 未授权 WebSocket 停止重连
+
+- **WHEN** WebSocket 收到 1008 未授权关闭
+- **THEN** 客户端停止自动重连直到页面重新加载
 
 ### Requirement: Agent 消息复制按钮
 
@@ -350,6 +355,39 @@ Web 界面 SHALL 在新建会话或 Agent 操作因 `auth_required` 失败时展
 - **WHEN** 已存在会话收到 `session.auth` 事件
 - **THEN** 界面展示认证方式与登录链接
 - **AND** 认证成功后该认证提示消失
+
+### Requirement: 远程访问管理页面
+
+Web 界面 SHALL 提供侧边栏入口「远程访问」与路由 `/remote-access`，页面包含访问地址、二维码登录与设备管理三个区域，并在打开期间轮询远程访问状态。访问地址区域 SHALL 显示公告地址或带令牌的登录链接，提供复制按钮（复制成功显示提示与凭据告警；地址为 HTTP 时显示明文告警）；当 `loginUrlAllowed` 为 false 时 SHALL 只显示和复制不带令牌的地址。页面 SHALL 根据部署可用性展示提示：`unreachable-host` 说明需使用其他设备可访问的地址，`untrusted-host` 说明需先加入 `--trusted-host`。二维码登录区域 SHALL 仅在可用性为 `available` 时显示，支持生成、重新生成、取消二维码，显示 120 秒倒计时、凭据警告与 HTTP 警告，并在邀请变为 `used` / `expired` / `replaced` / `cancelled` 时展示对应状态或错误提示。设备管理区域 SHALL 隐藏当前设备之外的退出按钮，列出设备名称、当前标记、在线/离线状态与最近登录时间，对非当前设备提供带确认对话框的「退出登录」，并提供「重新加载」。页面文案 SHALL 支持 zh/en/ar/fr/ru/es 六种语言。
+
+#### Scenario: 复制登录链接
+- **WHEN** 用户在远程访问页面点击复制登录链接且部署地址受信任
+- **THEN** 剪贴板写入带令牌的登录链接并显示已复制提示与凭据告警
+
+#### Scenario: 不受信任地址提示
+- **WHEN** 部署地址为 `untrusted-host`
+- **THEN** 页面提示将地址加入可信主机配置，只显示不带凭据的地址且不显示二维码登录区域
+
+#### Scenario: 生成与取消二维码
+- **WHEN** 用户在可用部署地址下点击生成二维码
+- **THEN** 页面显示二维码、倒计时与警告；再次点击重新生成会替换二维码，点击取消后二维码消失
+
+#### Scenario: 二维码被手机使用
+- **WHEN** 二维码邀请在另一个浏览器兑换成功
+- **THEN** 管理页面轮询到邀请状态变为 `used` 并显示已使用提示
+- **AND** 设备列表出现新设备
+
+#### Scenario: 退出其他设备
+- **WHEN** 用户对非当前设备点击退出登录并确认
+- **THEN** 界面调用退出接口、刷新设备列表并提示成功
+
+#### Scenario: 当前设备不可退出
+- **WHEN** 设备列表包含当前设备
+- **THEN** 该行显示「当前设备」标记且不提供退出登录按钮
+
+#### Scenario: 六语言文案
+- **WHEN** 界面语言切换为 zh/en/ar/fr/ru/es 任一语言
+- **THEN** 远程访问页面的标题、按钮、告警与状态文案使用对应语言
 
 ### Requirement: 会话列表快捷操作
 

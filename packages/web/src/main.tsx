@@ -12,8 +12,8 @@ import { router } from "@/router";
 
 import "./styles.css";
 
-const token = initToken();
-if (token) startWs();
+initToken();
+startWs();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

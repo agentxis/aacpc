@@ -16,6 +16,7 @@ import {
   List,
   Menu,
   MessageSquarePlus,
+  MonitorSmartphone,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -67,7 +68,7 @@ import { Toaster } from "@aacpc/components/ui/sonner";
 import type { SessionMeta, WorkspaceSummary } from "@aacpc/protocol";
 import { api } from "@/lib/api";
 import { basename, relativeTime, truncate } from "@/lib/format";
-import { clearToken, getToken } from "@/lib/token";
+import { clearToken } from "@/lib/token";
 import { onServerEvent, startWs, wsStatusAtom } from "@/lib/ws";
 import { AacpcLogo } from "./aacpc-logo";
 import { WorkspaceDialog } from "./workspace-dialog";
@@ -108,23 +109,6 @@ export function AppShell() {
       }
     });
   }, [queryClient]);
-
-  if (!getToken()) {
-    return (
-      <div className="flex min-h-dvh items-center justify-center p-6">
-        <Alert className="max-w-lg">
-          <AlertTitle>{t("shell.missingTokenTitle")}</AlertTitle>
-          <AlertDescription>
-            {t("shell.missingTokenBefore")}
-            <code>aacpc</code>
-            {t("shell.missingTokenAfter")}
-            <code>?token=...</code>
-            {t("shell.missingTokenEnd")}
-          </AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
 
   if (bootstrap.isError) {
     const message =
@@ -733,6 +717,13 @@ function SidebarContent({
           icon={CalendarClock}
           label={t("shell.navSchedules")}
           active={pathname === "/schedules"}
+          onClick={onNavigate}
+        />
+        <NavLink
+          to="/remote-access"
+          icon={MonitorSmartphone}
+          label={t("shell.navRemoteAccess")}
+          active={pathname === "/remote-access"}
           onClick={onNavigate}
         />
         <NavLink

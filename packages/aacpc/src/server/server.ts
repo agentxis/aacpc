@@ -7,7 +7,11 @@ import { randomBytes } from "node:crypto";
 import fastifyCompress from "@fastify/compress";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import { WebSocket } from "ws";
 import { z } from "zod";
 
@@ -34,6 +38,7 @@ import type {
   ElicitationSchemaView,
   ImportSessionRequest,
   PromptRequest,
+  RemoteAccessStatusResponse,
   ScheduleRunResponse,
   ScheduleTaskView,
   ServerEvent,
@@ -42,8 +47,18 @@ import type {
 import { AACPC_VERSION } from "../shared/version.js";
 import { AppConfigStore } from "./config-store.js";
 import { contentTypeFor, embeddedWebAssets } from "./embedded-web.js";
+import { loginPageHtml } from "./login-page.js";
 import { Logger } from "./logger.js";
 import { resolveDataDir } from "./paths.js";
+import {
+  RemoteAccessError,
+  RemoteAccessService,
+  isTrustedBrowserRequest,
+  loadTlsMaterial,
+  tokenMatches,
+  validatePublicUrl,
+  validateTrustedHosts,
+} from "./remote-access.js";
 
 const agentInput = z.object({
   name: z.string().min(1).max(120),
@@ -105,13 +120,22 @@ export interface ServerOptions {
   host: string;
   dataDir?: string;
   token?: string;
+  publicUrl?: string;
+  trustedHosts?: string[];
+  tlsCert?: string;
+  tlsKey?: string;
   verbose?: boolean;
   noOpen?: boolean;
 }
 
 export interface RunningServer {
   app: FastifyInstance;
+  /** 公告 URL（配置 publicUrl 时为公开地址，否则为本地地址），带访问 token。 */
   url: string;
+  /** 本机监听地址，带访问 token。 */
+  localUrl: string;
+  publicUrl?: string;
+  secure: boolean;
   token: string;
   dataDir: string;
   close: () => Promise<void>;
@@ -132,12 +156,39 @@ function webRoot(): string {
 }
 
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  const publicUrl = options.publicUrl ? validatePublicUrl(options.publicUrl) : undefined;
+  const trustedHosts = options.trustedHosts ?? [];
+  validateTrustedHosts(trustedHosts);
+  const tls = loadTlsMaterial(options.tlsCert, options.tlsKey);
+  const secure = tls !== undefined;
   const dataDir = resolveDataDir(options.dataDir);
   const logger = new Logger(join(dataDir, "logs", "aacpc.log"), options.verbose);
   const configStore = new AppConfigStore(dataDir);
   const token = options.token ?? randomBytes(24).toString("hex");
+  const remoteAccess = new RemoteAccessService({
+    dataDir,
+    token,
+    publicUrl,
+    trustedHosts,
+    bindHost: options.host,
+    secure,
+  });
   const clients = new Set<WebSocket>();
+  const clientSessions = new Map<WebSocket, string | null>();
+  const onlineSessionCounts = new Map<string, number>();
+  const requestSessions = new WeakMap<FastifyRequest, { id: string }>();
   let notifySeq = Date.now() * 1000;
+
+  const clearClient = (socket: WebSocket): void => {
+    const sessionId = clientSessions.get(socket);
+    if (sessionId !== undefined && sessionId !== null) {
+      const remaining = (onlineSessionCounts.get(sessionId) ?? 0) - 1;
+      if (remaining > 0) onlineSessionCounts.set(sessionId, remaining);
+      else onlineSessionCounts.delete(sessionId);
+    }
+    clientSessions.delete(socket);
+    clients.delete(socket);
+  };
 
   const broadcast = (event: ServerEvent): void => {
     const payload = JSON.stringify(event);
@@ -298,6 +349,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     logger: false,
     bodyLimit: 20 * 1024 * 1024,
     trustProxy: false,
+    ...(tls ? { https: { cert: tls.cert, key: tls.key } } : {}),
   });
 
   await app.register(fastifyCompress, { global: true, threshold: 1024 });
@@ -312,17 +364,85 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   app.addHook("onRequest", async (request, reply) => {
-    const url = request.url.split("?")[0] ?? "";
-    if (!url.startsWith("/api/")) return;
-    if (url === "/api/health") return;
-    if (request.headers["x-aacpc-token"] !== token) {
-      await reply.code(401).send({ code: "unauthorized", message: "token 无效" });
+    const host = headerValue(request.headers.host);
+    const origin = headerValue(request.headers.origin);
+    const secFetchSite = headerValue(request.headers["sec-fetch-site"]);
+    if (
+      !isTrustedBrowserRequest(
+        { host, origin, secFetchSite },
+        { trustedHosts, bindHost: options.host, secure },
+      )
+    ) {
+      await reply
+        .code(403)
+        .header("cache-control", "no-store")
+        .send({ code: "forbidden", message: "请求 Host 或 Origin 不受信任" });
+      return;
     }
+
+    const rawUrl = request.url;
+    const queryAt = rawUrl.indexOf("?");
+    const pathname = queryAt === -1 ? rawUrl : rawUrl.slice(0, queryAt);
+    const cookieHeader = headerValue(request.headers.cookie);
+    const isPageMethod = request.method === "GET" || request.method === "HEAD";
+
+    if (pathname === "/login" && isPageMethod) return;
+    if (pathname === "/api/remote-access/exchange" && request.method === "POST") return;
+
+    if (pathname === "/" && queryAt !== -1) {
+      const url = new URL(rawUrl, "http://aacpc.invalid");
+      const tokens = url.searchParams.getAll("token");
+      if (tokens.length > 0) {
+        const tokenValid =
+          request.method === "GET" &&
+          tokens.length === 1 &&
+          tokenMatches(tokens[0] ?? "", token);
+        const result = remoteAccess.exchangeRootToken(
+          host,
+          headerValue(request.headers["user-agent"]),
+          cookieHeader,
+          tokenValid,
+        );
+        if (result === undefined) return sendAuthenticationRequired(request, reply);
+        if (result.cookie) reply.header("set-cookie", result.cookie);
+        return reply
+          .code(303)
+          .header("cache-control", "no-store")
+          .header("location", "./")
+          .header("referrer-policy", "no-referrer")
+          .send();
+      }
+    }
+
+    if (pathname.startsWith("/ws")) return;
+    if (pathname === "/api/health") return;
+    if (isPageMethod && pathname.startsWith("/assets/")) return;
+
+    const cookieSession = remoteAccess.authenticateCookie(cookieHeader, host);
+    if (pathname.startsWith("/api/")) {
+      const headerToken = headerValue(request.headers["x-aacpc-token"]);
+      if (
+        cookieSession !== undefined ||
+        (headerToken !== undefined && tokenMatches(headerToken, token))
+      ) {
+        if (cookieSession !== undefined) requestSessions.set(request, cookieSession);
+        return;
+      }
+      await reply.code(401).send({ code: "unauthorized", message: "token 无效" });
+      return;
+    }
+
+    if (!isPageMethod) return;
+    if (cookieSession === undefined) return sendAuthenticationRequired(request, reply);
+    requestSessions.set(request, cookieSession);
   });
 
   app.setNotFoundHandler((request, reply) => {
     if (request.url.startsWith("/api/") || request.url.startsWith("/ws")) {
       return reply.code(404).send({ code: "not_found", message: "接口不存在" });
+    }
+    if ((request.url.split("?")[0] ?? "").startsWith("/assets/")) {
+      return reply.code(404).send({ code: "not_found", message: "资源不存在" });
     }
     if (request.method === "GET" && embedded) {
       const urlPath = decodeURIComponent(request.url.split("?")[0] ?? "/");
@@ -343,6 +463,97 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   });
 
   app.get("/api/health", async () => ({ ok: true, version: AACPC_VERSION, dataDir }));
+
+  app.get("/login", async (_request, reply) =>
+    reply
+      .code(200)
+      .header("cache-control", "no-store")
+      .header("referrer-policy", "no-referrer")
+      .header("x-content-type-options", "nosniff")
+      .type("text/html; charset=utf-8")
+      .send(loginPageHtml()),
+  );
+
+  const exchangeInput = z.object({ code: z.string().min(1).max(500) });
+  app.post("/api/remote-access/exchange", async (request, reply) => {
+    const parsed = exchangeInput.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply
+        .code(400)
+        .header("cache-control", "no-store")
+        .send({ code: "invalid_request", message: "缺少登录凭据" });
+    }
+    try {
+      const result = remoteAccess.exchangeInvite(parsed.data.code, {
+        host: headerValue(request.headers.host),
+        userAgent: headerValue(request.headers["user-agent"]),
+      });
+      return reply
+        .code(200)
+        .header("cache-control", "no-store")
+        .header("set-cookie", result.cookie)
+        .send({ ok: true, sessionId: result.sessionId });
+    } catch (error) {
+      return sendRemoteAccessError(reply, error);
+    }
+  });
+
+  app.get("/api/remote-access", async (request): Promise<RemoteAccessStatusResponse> => {
+    const deployment = remoteAccess.describeDeployment();
+    const loginUrl = remoteAccess.loginUrl();
+    const current = requestSessions.get(request);
+    const sessions = remoteAccess.listSessions(
+      current?.id,
+      (sessionId) => (onlineSessionCounts.get(sessionId) ?? 0) > 0,
+    );
+    return {
+      deployment,
+      ...(loginUrl ? { loginUrl } : {}),
+      sessions,
+      ...(current ? { currentSessionId: current.id } : {}),
+    };
+  });
+
+  app.post("/api/remote-access/invites", async (_request, reply) => {
+    try {
+      return reply.code(201).send(remoteAccess.createInvite());
+    } catch (error) {
+      return sendRemoteAccessError(reply, error);
+    }
+  });
+
+  app.get("/api/remote-access/invites/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      return remoteAccess.inviteStatus(id);
+    } catch (error) {
+      return sendRemoteAccessError(reply, error);
+    }
+  });
+
+  app.delete("/api/remote-access/invites/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    try {
+      return remoteAccess.cancelInvite(id);
+    } catch (error) {
+      return sendRemoteAccessError(reply, error);
+    }
+  });
+
+  app.delete("/api/remote-access/sessions/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!remoteAccess.revokeSession(id)) {
+      return reply.code(404).send({ code: "not_found", message: "设备会话不存在" });
+    }
+    let closed = 0;
+    for (const [socket, sessionId] of clientSessions) {
+      if (sessionId === id) {
+        closed += 1;
+        socket.close(1008, "session revoked");
+      }
+    }
+    return { ok: true, closed };
+  });
 
   app.get("/api/bootstrap", async (): Promise<BootstrapResponse> => ({
     version: AACPC_VERSION,
@@ -872,35 +1083,60 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   app.get("/ws", { websocket: true }, (socket, request) => {
     const url = new URL(request.url, "http://" + (request.headers.host ?? "127.0.0.1"));
-    if (
-      url.searchParams.get("token") !== token ||
-      !originAllowed(request.headers.origin, request.headers.host)
-    ) {
+    const queryToken = url.searchParams.get("token");
+    const cookieSession = remoteAccess.authenticateCookie(
+      headerValue(request.headers.cookie),
+      headerValue(request.headers.host),
+    );
+    const tokenOk = queryToken !== null && tokenMatches(queryToken, token);
+    if (cookieSession === undefined && !tokenOk) {
       socket.close(1008, "unauthorized");
       return;
     }
     clients.add(socket);
+    clientSessions.set(socket, cookieSession?.id ?? null);
+    if (cookieSession !== undefined) {
+      onlineSessionCounts.set(
+        cookieSession.id,
+        (onlineSessionCounts.get(cookieSession.id) ?? 0) + 1,
+      );
+    }
     socket.send(
       JSON.stringify({ type: "hello", version: AACPC_VERSION, at: new Date().toISOString() }),
     );
-    socket.on("close", () => clients.delete(socket));
-    socket.on("error", () => clients.delete(socket));
+    socket.on("close", () => clearClient(socket));
+    socket.on("error", () => clearClient(socket));
   });
 
   const port = await listenWithFallback(app, options.port, options.host);
-  const url =
-    "http://" +
-    (options.host === "0.0.0.0" ? "127.0.0.1" : options.host) +
-    ":" +
-    port +
-    "/?token=" +
-    token;
-  logger.info("AACPC listening on " + url);
+  const protocol = secure ? "https:" : "http:";
+  const displayHost =
+    options.host === "0.0.0.0"
+      ? "127.0.0.1"
+      : options.host === "::"
+        ? "::1"
+        : options.host;
+  const hostForUrl = displayHost.includes(":") ? `[${displayHost}]` : displayHost;
+  const localBaseUrl = `${protocol}//${hostForUrl}:${port}/`;
+  remoteAccess.setLocalUrl(localBaseUrl);
+  const localUrl = withToken(localBaseUrl, token);
+  const url = publicUrl ? withToken(publicUrl, token) : localUrl;
+  if (!isLoopbackBindHost(options.host) && !secure) {
+    logger.warn("监听非回环地址且未启用 TLS：访问令牌与 Cookie 会以明文传输");
+  }
+  if (publicUrl && trustedHosts.length === 0) {
+    logger.warn("已配置 --public-url 但未配置 --trusted-host：远程浏览器 Host 会被信任栅栏拒绝");
+  }
+  logger.info("AACPC listening on " + localUrl);
+  if (publicUrl) logger.info("public URL: " + url);
   logger.info("data dir: " + dataDir);
 
   return {
     app,
     url,
+    localUrl,
+    ...(publicUrl ? { publicUrl } : {}),
+    secure,
     token,
     dataDir,
     close: async () => {
@@ -908,6 +1144,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       await manager.disposeAll();
       for (const client of clients) client.close();
       clients.clear();
+      clientSessions.clear();
+      onlineSessionCounts.clear();
+      remoteAccess.flush();
       await app.close();
     },
   };
@@ -1157,11 +1396,40 @@ function toServerEvent(event: CoreSessionEvent, sessionId: string): ServerEvent 
   }
 }
 
-function originAllowed(origin: string | undefined, host: string | undefined): boolean {
-  if (!origin) return true;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
+function headerValue(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function withToken(base: string, token: string): string {
+  const url = new URL(base);
+  url.searchParams.set("token", token);
+  return url.href;
+}
+
+function sendAuthenticationRequired(
+  request: { method: string },
+  reply: FastifyReply,
+): FastifyReply {
+  reply.code(401).header("cache-control", "no-store").type("text/plain; charset=utf-8");
+  if (request.method === "HEAD") return reply.send();
+  return reply.send("AACPC authentication required; reopen the URL printed by aacpc.\n");
+}
+
+function isLoopbackBindHost(host: string): boolean {
+  return (
+    host === "localhost" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    /^127(?:\.\d{1,3}){3}$/u.test(host)
+  );
+}
+
+function sendRemoteAccessError(reply: FastifyReply, error: unknown): FastifyReply {
+  if (error instanceof RemoteAccessError) {
+    return reply
+      .code(error.status)
+      .header("cache-control", "no-store")
+      .send({ code: error.code, message: error.message });
   }
+  throw error;
 }
