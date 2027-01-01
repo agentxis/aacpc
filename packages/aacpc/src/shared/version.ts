@@ -1,2 +1,2 @@
-export const AACPC_VERSION = "0.2.3";
+export const AACPC_VERSION = "0.2.4";
 export const ACP_PROTOCOL_VERSION = 1;
