@@ -6,6 +6,26 @@ All notable changes to AACPC are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.4] - 2027-01-01
+
+### Added
+
+- Remote access mode: exchange the launch token from `GET /?token=...` for a 30-day signed
+  `HttpOnly` session cookie, with dual cookie / `X-AACPC-Token` auth for REST and WebSocket,
+  Host / Origin / cross-site trust fencing, and new CLI options `--public-url`, `--trusted-host`,
+  `--tls-cert`, and `--tls-key`.
+- Remote access management page (`/remote-access`) with copyable login links, 120-second
+  one-time QR-code sign-in, and device management with online status and sign-out for other
+  devices.
+- Default session titles now use the first user message (whitespace collapsed, truncated to
+  80 characters with `…`); explicit, renamed, imported, and scheduled session titles are kept.
+- Session row quick actions in the sidebar: hover/focus pin and archive buttons plus a "More"
+  menu for pin/unpin, rename, close/resume, copy session ID, archive/unarchive, and delete.
+
+### Fixed
+
+- The mobile sidebar drawer close button no longer overlaps the connection status badge.
+
 ## [0.2.3] - 2026-12-31
 
 ### Added

@@ -177,7 +177,7 @@ test("会话头部在桌面中等宽度下不被配置下拉挤压", async ({ pa
     await page.getByRole("button", { name: /创建会话/ }).click();
     await expect(page).toHaveURL(/\/sessions\//);
     await expect(page.locator("header h1")).toHaveText(
-      /^wide · \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/,
+      /^wide · \d{4}\/\d{1,2}\/\d{1,2} \d{2}:\d{2}:\d{2}$/,
     );
     await expect(
       page.locator('header [data-slot="acp-session-config"] [data-slot="select-trigger"]'),
